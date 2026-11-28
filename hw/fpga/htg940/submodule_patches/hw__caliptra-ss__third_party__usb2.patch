@@ -1,8 +1,8 @@
 diff --git a/src/integration/rtl/ip_xxx_3511_hs_mem_compound_wrapper.sv b/src/integration/rtl/ip_xxx_3511_hs_mem_compound_wrapper.sv
-index 5117641..da52908 100755
+index b9b30d6..59f0bd6 100755
 --- a/src/integration/rtl/ip_xxx_3511_hs_mem_compound_wrapper.sv
 +++ b/src/integration/rtl/ip_xxx_3511_hs_mem_compound_wrapper.sv
-@@ -610,7 +610,7 @@ module ip_xxx_3511_hs_mem_compound_wrapper
+@@ -618,7 +618,7 @@ module ip_xxx_3511_hs_mem_compound_wrapper
      //.C_PLL_ENABLE(1'b0),   // FALSE: no on-chip PLL
      // C_PLL_DIVIDER left at the IP default: C_PLL_ENABLE is FALSE
      .C_ULPI_SUPPORT(1'b1), // TRUE

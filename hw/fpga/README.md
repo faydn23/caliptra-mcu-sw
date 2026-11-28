@@ -1,5 +1,15 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 
+# Current branch: software-controlled USB PHY mode and ULPI debug
+
+For `htg940-software-controlled-usb-phy`, follow the
+[current single-MCU build guide](htg940/README.txt). Select `USB_PHY_ILA`,
+not the inherited dual-MCU/forced-mode commands below. The selected ILA has
+30 probes and 2048 samples at 120 MHz. USB2 is pinned to upstream `1c62aaa5`;
+there is no local reset or clock-selection override.
+
+The remaining document describes inherited hardware and alternate profiles.
+
 # HTG940 dual-MCU FPGA guide
 
 Target: **HiTech Global HTG-940, XCVU13P-FHGB2104-3-E**.

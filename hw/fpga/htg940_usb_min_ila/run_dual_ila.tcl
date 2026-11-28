@@ -12,18 +12,36 @@ if {[llength $versionArgs] == 1 &&
 }
 set htgForceUlpiMode [expr {[lsearch -exact $argv FORCE_ULPI_MODE] >= 0}]
 set htgSoftwareUlpiStartup [expr {[lsearch -exact $argv SOFTWARE_ULPI_STARTUP] >= 0}]
+set htgPhyModePassthrough [expr {[lsearch -exact $argv PHY_MODE_PASSTHROUGH] >= 0}]
 set htgDualMcu [expr {[lsearch -exact $argv DUAL_MCU] >= 0}]
-if {$htgForceUlpiMode && $htgSoftwareUlpiStartup} {
-    error "FORCE_ULPI_MODE and SOFTWARE_ULPI_STARTUP are mutually exclusive"
+set htgBootFlowIla [expr {[lsearch -exact $argv BOOT_FLOW_ILA] >= 0}]
+set htgUsbPhyIla [expr {[lsearch -exact $argv USB_PHY_ILA] >= 0}]
+if {$htgUsbPhyIla && ($htgBootFlowIla || $htgDualMcu ||
+    $htgForceUlpiMode || $htgSoftwareUlpiStartup || $htgPhyModePassthrough ||
+    [lsearch -exact $argv MCU_USB_ONLY] >= 0)} {
+    error "USB_PHY_ILA requires single MCU and register-controlled PHY mode without other debug/mode options"
+}
+if {$htgForceUlpiMode + $htgSoftwareUlpiStartup + $htgPhyModePassthrough > 1} {
+    error "FORCE_ULPI_MODE, SOFTWARE_ULPI_STARTUP and PHY_MODE_PASSTHROUGH are mutually exclusive"
 }
 set requestedMode REGISTER_CONTROLLED
 if {$htgForceUlpiMode} {set requestedMode FORCED_ULPI}
 if {$htgSoftwareUlpiStartup} {set requestedMode SOFTWARE_ULPI_STARTUP}
+if {$htgPhyModePassthrough} {set requestedMode PHY_MODE_PASSTHROUGH}
 set mcuUsbOnly [expr {[lsearch -exact $argv MCU_USB_ONLY] >= 0}]
+if {$htgBootFlowIla && ($htgDualMcu || $mcuUsbOnly)} {
+    error "BOOT_FLOW_ILA requires the normal single-MCU full-system profile"
+}
+if {$htgBootFlowIla || $htgUsbPhyIla} {
+    puts [exec python3 [file join $fpgaDir htg940 prepare_sources.py] --check]
+}
 set outputName [expr {$mcuUsbOnly ?
     "htg940_usb_min_ila/build_mcu_usb_only" : "htg940_usb_min_ila/build_iobuf_dual"}]
 set buildNameArgs [lsearch -all -inline -glob $argv BUILD_NAME=*]
 if {[llength $buildNameArgs] > 1} {error "Only one BUILD_NAME is allowed"}
+if {($htgBootFlowIla || $htgUsbPhyIla) && [llength $buildNameArgs] != 1} {
+    error "BOOT_FLOW_ILA requires a separate BUILD_NAME=build_full_<suffix>"
+}
 if {$htgDualMcu && ([llength $buildNameArgs] != 1 || $mcuUsbOnly)} {
     error "DUAL_MCU requires a separate full BUILD_NAME=build_full_<suffix>"
 }
@@ -32,6 +50,9 @@ if {$htgForceUlpiMode && ([llength $buildNameArgs] != 1 || $mcuUsbOnly)} {
 }
 if {$htgSoftwareUlpiStartup && ([llength $buildNameArgs] != 1 || $mcuUsbOnly)} {
     error "SOFTWARE_ULPI_STARTUP requires a separate BUILD_NAME=build_full_<suffix>"
+}
+if {$htgPhyModePassthrough && ([llength $buildNameArgs] != 1 || $mcuUsbOnly || $htgDualMcu)} {
+    error "PHY_MODE_PASSTHROUGH requires a separate single-MCU BUILD_NAME=build_full_<suffix>"
 }
 if {[llength $buildNameArgs] == 1} {
     set buildName [string range [lindex $buildNameArgs 0] 11 end]
@@ -63,6 +84,18 @@ proc require_complete {runName} {
 if {$resume || $restartSynth} {
     if {![file exists $project]} {error "Missing project: $project"}
     open_project $project
+    set debugProfileFile [file join [file dirname $project] htg_debug_profile.txt]
+    set savedDebugProfile USB_DUAL_ILA
+    if {[file isfile $debugProfileFile]} {
+        set fh [open $debugProfileFile r]
+        set savedDebugProfile [string trim [read $fh]]
+        close $fh
+    }
+    set requestedDebugProfile [expr {$htgBootFlowIla ? "BOOT_FLOW_ILA" : "USB_DUAL_ILA"}]
+    if {$htgUsbPhyIla} {set requestedDebugProfile USB_PHY_ILA_120}
+    if {$savedDebugProfile ne $requestedDebugProfile} {
+        error "Debug profile mismatch: project=$savedDebugProfile requested=$requestedDebugProfile; create a fresh build."
+    }
     if {[lsearch -exact [get_property generic [get_filesets sources_1]] \
         CORE_CLK_HZ=60000000] < 0} {
         error "Resume requires the 60 MHz board profile; create a fresh build instead."
@@ -125,6 +158,10 @@ if {$resume || $restartSynth} {
     lappend argv MCU_USB_ONLY=$mcuUsbOnly STUB_ADAMS_BRIDGE=FALSE STUB_ECC=FALSE
     set argv [concat $argv $firmwareArgs $versionArgs]
     source [file join $fpgaDir fpga_configuration_htg940_hw.tcl]
+    set fh [open [file join [file dirname $project] htg_debug_profile.txt] w]
+    puts $fh [expr {$htgUsbPhyIla ? "USB_PHY_ILA_120" :
+        ($htgBootFlowIla ? "BOOT_FLOW_ILA" : "USB_DUAL_ILA")}]
+    close $fh
     update_compile_order -fileset sources_1
     set profileDefines [get_property verilog_define [get_filesets sources_1]]
     if {!$mcuUsbOnly} {
@@ -186,7 +223,10 @@ launch_runs impl_1 -to_step write_bitstream -jobs $jobs
 require_complete impl_1
 open_run impl_1
 set resultDir [get_property DIRECTORY [get_runs impl_1]]
-write_debug_probes -force [file join $resultDir htg940_usb_dual_ila.ltx]
+set probeFile [expr {$htgBootFlowIla ? "htg940_boot_flow_ila.ltx" : "htg940_usb_dual_ila.ltx"}]
+if {$htgUsbPhyIla} {set probeFile htg940_usb_phy_ila.ltx}
+write_debug_probes -force [file join $resultDir $probeFile]
+set_property XPM_LIBRARIES {XPM_CDC XPM_FIFO XPM_MEMORY} [current_project]
 write_mem_info -force [file join $resultDir htg940_board_top.mmi]
 report_timing_summary -file [file join $resultDir htg940_timing_summary.rpt]
 report_drc -file [file join $resultDir htg940_drc.rpt]

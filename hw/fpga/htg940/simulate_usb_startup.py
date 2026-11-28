@@ -128,6 +128,31 @@ def main():
       """ + anchor,
     )
     (output / "usb_pie_observed.vhdl").write_text(pie)
+    structure = (args.compound_structure.resolve() if args.compound_structure else
+                 args.rtl / "STRUCTURE/ip_xxx_3511_hs_mem_compound_structure.a.vhdl")
+    architecture = structure.read_text()
+    anchor = "end structure;"
+    if architecture.count(anchor) != 1:
+        raise ValueError("Expected exactly one compound architecture end")
+    architecture = architecture.replace(anchor, """
+  check_mode_wakeup : process(hclk)
+    variable observed : boolean := false;
+  begin
+    if falling_edge(hclk) then
+      if reset_n = '0' then
+        observed := false;
+      elsif sys_donotwakeup_n = '1' and usbreg_phy_mode = '1' and phy_mode = '0' then
+        assert ulpi_pwrctrl_wakeup = '1'
+          report "PHY mode change did not request ULPI clock wakeup" severity failure;
+        if not observed then
+          report "MODE_CHANGE_WAKEUP_PASS";
+          observed := true;
+        end if;
+      end if;
+    end if;
+  end process;
+""" + anchor)
+    (output / "usb_compound_observed.vhdl").write_text(architecture)
     packages = [
         "usb_general_subcmp_pkg.p.vhdl",
         "usb_ep_config_hub_pkg.p.vhdl",
@@ -142,8 +167,7 @@ def main():
     )
     sources += [
         output / "usb_pie_observed.vhdl",
-        args.compound_structure.resolve() if args.compound_structure else
-        args.rtl / "STRUCTURE/ip_xxx_3511_hs_mem_compound_structure.a.vhdl",
+        output / "usb_compound_observed.vhdl",
         output / "usb_startup_tb.vhdl",
     ]
     run([bins["xvhdl"], "--2008", "--work", "work", *map(str, sources)], output)
@@ -158,6 +182,8 @@ def main():
     log = (output / "xsim.log").read_text()
     if "USB_STARTUP_ALL_PASS" not in log or "Failure:" in log:
         raise RuntimeError(f"Simulation did not pass; inspect {output / 'xsim.log'}")
+    if not args.expect_forced_ulpi and "MODE_CHANGE_WAKEUP_PASS" not in log:
+        raise RuntimeError("PHY mode-change clock-wakeup check was not exercised")
     for scenario in range(5):
         if f"SCENARIO {scenario} PASS" not in log:
             raise RuntimeError(f"Scenario {scenario} did not pass")

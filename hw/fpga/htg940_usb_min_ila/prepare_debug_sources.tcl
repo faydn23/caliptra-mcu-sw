@@ -1,11 +1,53 @@
 # Build-local attributes: do not modify the USB submodule's original sources.
+if {[info exists htgUsbPhyIla] && $htgUsbPhyIla} {
+    source [file join $fpgaDir htg940_usb_min_ila usb_phy_probes.tcl]
+    foreach {instance filename} {
+        usb_pie_1 usb_pie.m.vhdl
+        u_hub_compound ip_xxx_3511_hs_mem_compound_structure.a.vhdl
+    } {
+        set matches {}
+        foreach source [get_files -quiet *$filename] {
+            if {[string first usb_hub_composite_device $source] >= 0 ||
+                [file dirname [file normalize $source]] eq
+                [file normalize [file join $outputDir htg940_usb_vhdl]]} {
+                lappend matches $source
+            }
+        }
+        if {[llength $matches] != 1} {error "Expected one USB PHY source: $filename"}
+        set original [lindex $matches 0]
+        set library [get_property LIBRARY [get_files $original]]
+        set fh [open $original r]
+        set text [htg_usb_phy_instrument [read $fh] $instance]
+        close $fh
+        set generated [file join $outputDir htg_usb_phy_$filename]
+        set fh [open $generated w]
+        puts -nonewline $fh $text
+        close $fh
+        remove_files [get_files $original]
+        add_files -norecurse $generated
+        set_property LIBRARY $library [get_files $generated]
+        set_property file_type {VHDL 2008} [get_files $generated]
+    }
+    set fh [open [file join $outputDir htg_phy_mode.txt] w]
+    puts $fh REGISTER_CONTROLLED
+    close $fh
+    puts "HTG_USB_PHY_SOURCES_READY: single ILA, software PHY mode; no legacy debug instrumentation"
+    return
+}
+set htgBootOnly [expr {[info exists htgBootFlowIla] && $htgBootFlowIla}]
+if {$htgBootOnly} {
+    source [file join $fpgaDir htg940_usb_min_ila prepare_boot_flow_sources.tcl]
+}
 source [file join $fpgaDir htg940_usb_min_ila probe_schema.tcl]
 set forceUlpiMode [expr {[info exists htgForceUlpiMode] && $htgForceUlpiMode}]
 set softwareUlpiStartup [expr {
     [info exists htgSoftwareUlpiStartup] && $htgSoftwareUlpiStartup
 }]
-if {$forceUlpiMode && $softwareUlpiStartup} {
-    error "Forced ULPI and software-selected ULPI startup are mutually exclusive"
+set phyModePassthrough [expr {
+    [info exists htgPhyModePassthrough] && $htgPhyModePassthrough
+}]
+if {$forceUlpiMode + $softwareUlpiStartup + $phyModePassthrough > 1} {
+    error "Forced ULPI, software-selected ULPI startup and PHY-mode passthrough are mutually exclusive"
 }
 foreach {instance filename} {
     usb_pie_1 usb_pie.m.vhdl
@@ -29,9 +71,20 @@ foreach {instance filename} {
     set fh [open $original r]
     set text [read $fh]
     close $fh
-    if {($forceUlpiMode || $softwareUlpiStartup) && $instance eq "usb_synchronizer_1"} {
-        if {[regexp -all {phy_mode[ \t]+<=[ \t]+usbreg_phy_mode;} $text] != 1} {
-            error "ULPI startup profiles require the direct shared PHY mode connection"
+    if {($forceUlpiMode || $softwareUlpiStartup || $phyModePassthrough) &&
+        $instance eq "usb_synchronizer_1"} {
+        foreach assignment {
+            {sync_phy_mode_s\s*<=\s*usbreg_phy_mode;}
+            {sync_phy_mode_ss\s*<=\s*sync_phy_mode_s;}
+            {\mphy_mode\s*<=\s*sync_phy_mode_ss;}
+        } {
+            if {[regexp -all $assignment $text] != 1} {
+                error "Expected upstream synchronized PHY mode connection: $assignment"
+            }
+        }
+        if {$phyModePassthrough} {
+            regsub {\mphy_mode(\s*<=\s*)sync_phy_mode_ss;} $text \
+                {phy_mode\1usbreg_phy_mode;} text
         }
     }
     if {$forceUlpiMode && $instance eq "u_hub_compound"} {
@@ -49,10 +102,9 @@ foreach {instance filename} {
             "-- HTG940 diagnostic: select ULPI even while subsystem reset is asserted.\nusbreg_phy_mode <= '1';\n\n$modeAnchor"] $text]
     }
     if {$softwareUlpiStartup && $instance eq "u_hub_compound"} {
-        set clockBlock {  --UTMI/ULPI clock selection
-  pie_clk <= utmi_clk when (testmode = '1' and C_UTMI_SUPPORT) else
-             ulpi_clk when (testmode = '1' and C_ULPI_SUPPORT) else
-             utmi_clk when phy_mode = '0'                      else
+        set clockBlock {  pie_clk <= utmi_clk_int when (testmode = '1' and C_UTMI_SUPPORT) else
+             ulpi_clk     when (testmode = '1' and C_ULPI_SUPPORT) else
+             utmi_clk_int when phy_mode = '0'                      else
              ulpi_clk;}
         set resetProcess {  proc_pie_reset_gen : process(hresetn,pie_clk)
   begin
@@ -87,6 +139,7 @@ foreach {instance filename} {
         lassign $spec owner signal width
         if {$owner eq $instance} {lappend signals $signal}
     }
+    if {$htgBootOnly} {set signals {}}
     foreach signal [lsort -unique $signals] {
         append attributes "attribute mark_debug of $signal : signal is \"true\";\n"
         append attributes "attribute keep of $signal : signal is \"true\";\n"
@@ -122,11 +175,13 @@ foreach {instance filename} {
 }
 set modeName [expr {$forceUlpiMode ? "FORCED_ULPI" : "REGISTER_CONTROLLED"}]
 if {$softwareUlpiStartup} {set modeName SOFTWARE_ULPI_STARTUP}
+if {$phyModePassthrough} {set modeName PHY_MODE_PASSTHROUGH}
 set fh [open [file join $outputDir htg_phy_mode.txt] w]
 puts $fh $modeName
 close $fh
 puts "HTG_PHY_MODE: $modeName (build-local RTL; hub register readback is unchanged)"
 
+if {$htgBootOnly} {return}
 set fh [open $wrapperGenerated r]
 set text [read $fh]
 close $fh
