@@ -1,5 +1,5 @@
 diff --git a/src/fuse_ctrl/rtl/fuse_ctrl_filter.sv b/src/fuse_ctrl/rtl/fuse_ctrl_filter.sv
-index 471ab843..0259ab4c 100644
+index 471ab84..0259ab4 100644
 --- a/src/fuse_ctrl/rtl/fuse_ctrl_filter.sv
 +++ b/src/fuse_ctrl/rtl/fuse_ctrl_filter.sv
 @@ -115,18 +115,21 @@ end

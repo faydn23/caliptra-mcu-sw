@@ -1,3 +1,16 @@
+Current branch: folder-69 dual MCU / shared USB PHY ILA
+====================================================
+
+Use ../htg940/README.txt for this branch's dependency pins and build command.
+DUAL_MCU USB_PHY_ILA selects two MCU/MCI pairs and the full Caliptra Core,
+one usb_phy_ila with 30 probes and 1024 samples at 120 MHz, plus dbg_hub.
+USB2 upstream 1c62aaa5 supplies the descriptor Boolean-to-std_logic fix.
+No forced mode, direct clock or reset override is selected.
+ULPI-only hardware retains upstream capability-controlled PHY_MODE behavior.
+
+The following inherited alternate-profile reference is historical context,
+not the current branch's build selection.
+
 HTG940 build profiles and dual-ILA reference
 ==========================================
 

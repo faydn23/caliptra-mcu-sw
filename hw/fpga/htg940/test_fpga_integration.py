@@ -305,7 +305,13 @@ class FpgaIntegrationTest(unittest.TestCase):
         self.assertEqual(address, 0x20000000 + hub_base + control)
         self.assertNotRegex(header, r"#define DEV0_CSR_ULPIDEBUG\s")
 
-    def test_core_dependencies_match_upstream_gitlinks(self):
+    def test_core_and_nested_dependencies_match_parent_pins(self):
+        pins = {
+            entry["path"]: entry
+            for entry in json.loads(
+                (FPGA / "htg940/submodule_pins.json").read_text()
+            )
+        }
         for parent, child in (
             (SS, "third_party/caliptra-rtl"),
             (SS / "third_party/caliptra-rtl", "submodules/adams-bridge"),
@@ -319,14 +325,18 @@ class FpgaIntegrationTest(unittest.TestCase):
                     ["git", "-C", str(parent / child), "rev-parse", "HEAD"],
                     check=True, capture_output=True, text=True,
                 ).stdout.strip()
+                pin = pins[str((parent / child).relative_to(FPGA.parents[1]))]
+                self.assertEqual(pin["commit"], head)
                 self.assertEqual(tree.split()[2], head)
 
     @staticmethod
-    def generate_usb_debug_sources(directory, force=False, software=False):
+    def generate_usb_debug_sources(directory, force=False, software=False, passthrough=False, usb_phy=False):
         script = (
             f"set fpgaDir {{{FPGA}}}\nset outputDir {{{directory}}}\n"
             f"set htgForceUlpiMode {int(force)}\n"
             f"set htgSoftwareUlpiStartup {int(software)}\n"
+            f"set htgPhyModePassthrough {int(passthrough)}\n"
+            f"set htgUsbPhyIla {int(usb_phy)}\n"
         ) + r"""
 set ssrtlDir [file join $fpgaDir .. caliptra-ss]
 set files {}
@@ -375,6 +385,52 @@ if {[catch {
             )[1]
             self.assertLessEqual(len(states.split(",")), 32)
 
+    def test_single_usb_phy_debug_generates_both_domains_without_changing_mode(self):
+        with tempfile.TemporaryDirectory() as directory:
+            self.generate_usb_debug_sources(directory, usb_phy=True)
+            path = Path(directory)
+            pie = (path / "htg_usb_phy_usb_pie.m.vhdl").read_text()
+            compound = (path / "htg_usb_phy_ip_xxx_3511_hs_mem_compound_structure.a.vhdl").read_text()
+            aliases = re.findall(r"signal (htg_usb_\w+)\s*:", pie + compound)
+            self.assertEqual(len(aliases), 29)
+            self.assertEqual(len(set(aliases)), 29)
+            self.assertIn("htg_usb_utmi_rxdata_selected <= rxdata;", pie)
+            self.assertIn("htg_usb_ulpi_dir <= ulpi_dir;", compound)
+            self.assertIn("htg_usb_ulpi_nxt <= ulpi_nxt;", compound)
+            self.assertRegex(compound, r"hub_phy_mode\s*=>\s*usbreg_phy_mode")
+            self.assertNotRegex(compound, r"usbreg_phy_mode\s*<=\s*'1';")
+            self.assertRegex(
+                compound,
+                r"pie_clk_sel\s*<= '0' when \(usbreg_phy_mode = '0'\) or "
+                r"\(testmode = '1' and C_UTMI_SUPPORT\) else '1';",
+            )
+            self.assertIn("pie_clk <= utmi_clk_int when pie_clk_sel = '0' else ulpi_clk;", compound)
+            self.assertNotIn("htg_boot_", pie + compound)
+            self.assertEqual((path / "htg_phy_mode.txt").read_text().strip(), "REGISTER_CONTROLLED")
+
+    def test_normal_profile_preserves_pr126_wakeup_and_mode_synchronizer(self):
+        rtl = SS / "third_party/usb2/src/usb_hub_composite_device/RTL"
+        with tempfile.TemporaryDirectory() as directory:
+            self.generate_usb_debug_sources(directory)
+            synchronizer = (Path(directory) / "htg_debug_usb_synchronizer.m.vhdl").read_text()
+            for assignment in (
+                r"sync_phy_mode_s\s*<=\s*usbreg_phy_mode;",
+                r"sync_phy_mode_ss\s*<=\s*sync_phy_mode_s;",
+                r"\bphy_mode\s*<=\s*sync_phy_mode_ss;",
+            ):
+                self.assertRegex(synchronizer, assignment)
+            self.assertNotRegex(synchronizer, r"\bphy_mode\s*<=\s*usbreg_phy_mode;")
+            source = (rtl / "STRUCTURE/ip_xxx_3511_hs_mem_compound_structure.a.vhdl").read_text()
+            generated = (Path(directory) /
+                         "htg_debug_ip_xxx_3511_hs_mem_compound_structure.a.vhdl").read_text()
+            without_debug = re.sub(
+                r"(?m)^attribute (?:mark_debug|keep)[^\n]*\n", "", generated,
+            )
+            self.assertEqual(without_debug.split(), source.split())
+            self.assertRegex(generated, r"ulpi_pwrctrl_wakeup\s*<=\s*set_clock_on_ulpi;")
+            self.assertEqual((Path(directory) / "htg_phy_mode.txt").read_text().strip(),
+                             "REGISTER_CONTROLLED")
+
     def test_force_ulpi_changes_only_build_local_shared_mode(self):
         rtl = SS / "third_party/usb2/src/usb_hub_composite_device/RTL"
         original = (rtl / "STRUCTURE/ip_xxx_3511_hs_mem_compound_structure.a.vhdl").read_bytes()
@@ -404,6 +460,10 @@ if {[catch {
             ):
                 self.assertEqual((Path(normal) / name).read_bytes(),
                                  (Path(forced) / name).read_bytes())
+            synchronizer = (Path(forced) / "htg_debug_usb_synchronizer.m.vhdl").read_text()
+            self.assertRegex(synchronizer, r"sync_phy_mode_s\s*<=\s*usbreg_phy_mode;")
+            self.assertRegex(synchronizer, r"sync_phy_mode_ss\s*<=\s*sync_phy_mode_s;")
+            self.assertRegex(synchronizer, r"\bphy_mode\s*<=\s*sync_phy_mode_ss;")
             self.assertEqual((Path(normal) / "htg_phy_mode.txt").read_text().strip(),
                              "REGISTER_CONTROLLED")
             self.assertEqual((Path(forced) / "htg_phy_mode.txt").read_text().strip(),
@@ -440,7 +500,7 @@ if {[catch {
             )
             self.assertIn(
                 "elsif pie_clk'event and pie_clk = '1' then\n"
-                "      sync_s_reset_n  <= '1';\n"
+                "      sync_s_reset_n  <= sync_s_reset_n or not(sync_s_reset_n);\n"
                 "      sync_ss_reset_n <= sync_s_reset_n;",
                 candidate,
             )
@@ -470,6 +530,35 @@ if {[catch {
         with tempfile.TemporaryDirectory() as directory:
             with self.assertRaisesRegex(RuntimeError, "mutually exclusive"):
                 self.generate_usb_debug_sources(directory, force=True, software=True)
+
+    def test_phy_mode_passthrough_changes_only_mode_output_connection(self):
+        rtl = SS / "third_party/usb2/src/usb_hub_composite_device/RTL"
+        source = rtl / "RTL/usb_synchronizer.m.vhdl"
+        original = source.read_bytes()
+        with tempfile.TemporaryDirectory() as normal, tempfile.TemporaryDirectory() as direct:
+            self.generate_usb_debug_sources(normal)
+            self.generate_usb_debug_sources(direct, passthrough=True)
+            name = "htg_debug_usb_synchronizer.m.vhdl"
+            baseline = (Path(normal) / name).read_text()
+            candidate = (Path(direct) / name).read_text()
+            self.assertEqual(candidate, re.sub(
+                r"\bphy_mode(\s*<=\s*)sync_phy_mode_ss;",
+                r"phy_mode\1usbreg_phy_mode;", baseline,
+            ))
+            self.assertRegex(candidate, r"\bphy_mode\s*<=\s*usbreg_phy_mode;")
+            for name in (
+                "htg_debug_usb_pie.m.vhdl", "htg_debug_usb_reg_if.m.vhdl",
+                "htg_debug_ip_xxx_3511_hs_mem_compound_structure.a.vhdl", "wrapper.sv",
+            ):
+                self.assertEqual((Path(normal) / name).read_bytes(),
+                                 (Path(direct) / name).read_bytes())
+            self.assertEqual((Path(direct) / "htg_phy_mode.txt").read_text().strip(),
+                             "PHY_MODE_PASSTHROUGH")
+        self.assertEqual(source.read_bytes(), original)
+        for mode in ("force", "software"):
+            with self.subTest(mode=mode), tempfile.TemporaryDirectory() as directory:
+                with self.assertRaisesRegex(RuntimeError, "mutually exclusive"):
+                    self.generate_usb_debug_sources(directory, passthrough=True, **{mode: True})
 
     def test_force_ulpi_runner_guards_and_argument_forwarding(self):
         runner = (FPGA / "htg940_usb_min_ila/run_dual_ila.tcl").read_text()
@@ -506,6 +595,21 @@ if {[catch {
              "SOFTWARE_ULPI_STARTUP", "PHY mode mismatch"),
             ("BUILD_NAME=build_mcu_usb_only_test MCU_USB_ONLY SOFTWARE_ULPI_STARTUP",
              None, "requires a separate BUILD_NAME"),
+            ("PHY_MODE_PASSTHROUGH", None, "requires a separate single-MCU BUILD_NAME"),
+            ("BUILD_NAME=build_full_test DUAL_MCU PHY_MODE_PASSTHROUGH",
+             None, "requires a separate single-MCU BUILD_NAME"),
+            ("BUILD_NAME=build_full_test FORCE_ULPI_MODE PHY_MODE_PASSTHROUGH",
+             None, "mutually exclusive"),
+            ("BUILD_NAME=build_full_test SOFTWARE_ULPI_STARTUP PHY_MODE_PASSTHROUGH",
+             None, "mutually exclusive"),
+            ("BUILD_NAME=build_full_test PHY_MODE_PASSTHROUGH",
+             None, "SOFTWARE=0 PASSTHROUGH=1"),
+            ("BUILD_NAME=build_full_test PHY_MODE_PASSTHROUGH RESUME",
+             "PHY_MODE_PASSTHROUGH", "VALID_RESUME"),
+            ("BUILD_NAME=build_full_test PHY_MODE_PASSTHROUGH RESUME",
+             "FORCED_ULPI", "PHY mode mismatch"),
+            ("BUILD_NAME=build_full_test PHY_MODE_PASSTHROUGH RESUME",
+             "", "PHY mode mismatch"),
         )
         for args, saved_mode, expected in cases:
             with self.subTest(args=args, saved_mode=saved_mode), \
@@ -535,9 +639,9 @@ proc get_property {name args} {
 }
 rename source real_source
 proc source {path} {
-    global argv htgForceUlpiMode htgSoftwareUlpiStartup
+    global argv htgForceUlpiMode htgSoftwareUlpiStartup htgPhyModePassthrough
     if {[file tail $path] eq "fpga_configuration_htg940_hw.tcl"} {
-        error "FRESH $htgForceUlpiMode [lsearch -inline -glob $argv VERSION=*] SOFTWARE=$htgSoftwareUlpiStartup"
+        error "FRESH $htgForceUlpiMode [lsearch -inline -glob $argv VERSION=*] SOFTWARE=$htgSoftwareUlpiStartup PASSTHROUGH=$htgPhyModePassthrough"
     }
     if {[file tail $path] eq "isolate_dual_ila_constraints.tcl"} {
         error VALID_RESUME
@@ -549,6 +653,45 @@ proc source {path} {
                     ["tclsh"], input=script, capture_output=True, text=True, check=True,
                 )
                 self.assertIn(expected, result.stdout, result.stdout + result.stderr)
+
+    def test_packaged_mcu_clock_gate_resolves_to_fpga_module(self):
+        script = """
+set outputDir unused
+set PART unused
+set BOARD HTG940
+set VERILOG_OPTIONS {}
+proc create_project {args} {}
+proc current_fileset {} {return sources_1}
+proc set_property {property value object} {
+    puts [join $value "\\n"]
+    error STOP_AFTER_DEFINES
+}
+""" + f"\ncatch {{source {{{FPGA / 'create_caliptra_package.tcl'}}}}} message\n" + """
+if {$message ne "STOP_AFTER_DEFINES"} {error $message}
+"""
+        result = subprocess.run(
+            ["tclsh"], input=script, capture_output=True, text=True, check=True,
+        )
+        defines = set(result.stdout.splitlines())
+        self.assertIn("RV_FPGA_OPTIMIZE", defines)
+        mcu_library = (
+            SS / "src/riscv_core/veer_el2/rtl/design/lib/css_mcu0_beh_lib.sv"
+        ).read_text()
+        fpga_modes = set(re.findall(
+            r"(?m)^`ifdef\s+(\w*RV_FPGA_OPTIMIZE)\b", mcu_library,
+        ))
+        self.assertTrue(fpga_modes, "MCU FPGA implementation selectors not found")
+        self.assertTrue(
+            fpga_modes <= defines,
+            f"Missing MCU FPGA implementation selectors: {fpga_modes - defines}",
+        )
+        gate = re.search(r"^css_mcu0_USER_EC_RV_ICG=(\w+)$", result.stdout, re.M)
+        self.assertIsNotNone(gate)
+        rtl = "\n".join(path.read_text() for path in (FPGA / "src").glob("*.sv"))
+        modules = re.findall(rf"\bmodule\s+{gate[1]}\s*\((.*?)\);", rtl, re.S)
+        self.assertEqual(len(modules), 1, f"Unresolved FPGA clock gate: {gate[1]}")
+        ports = set(re.findall(r"\b(?:CK|SE|EN|Q)\b", modules[0]))
+        self.assertEqual(ports, {"CK", "SE", "EN", "Q"})
 
     def test_rom_patch_sram_connected_with_ecc(self):
         self.assertIn(".MCU_ROM_PATCH_SRAM_SIZE_KB(4)", self.wrapper)
@@ -602,7 +745,7 @@ proc source {path} {
                     rf"\(fuse_addr <= {upper}\)",
                 )
 
-    def test_ss_recursive_submodules_follow_parent_gitlinks(self):
+    def test_ss_recursive_submodules_follow_parent_gitlinks_except_usb_pr126(self):
         result = subprocess.run(
             ["git", "-C", str(SS), "submodule", "status", "--recursive"],
             check=True, capture_output=True, text=True,
@@ -610,16 +753,29 @@ proc source {path} {
         lines = result.stdout.splitlines()
         self.assertTrue(lines)
         pins = {
-            entry["path"]: entry["commit"]
+            entry["path"]: entry
             for entry in json.loads(
                 (FPGA / "htg940/submodule_pins.json").read_text()
             )
         }
         for line in lines:
             with self.subTest(submodule=line):
-                self.assertEqual(line[0], " ", "Submodule differs from parent gitlink")
                 commit, path = line[1:].split()[:2]
-                self.assertEqual(pins[f"hw/caliptra-ss/{path}"], commit)
+                pin = pins[f"hw/caliptra-ss/{path}"]
+                if path == "third_party/usb2":
+                    self.assertEqual(line[0], "+")
+                    parent = subprocess.run(
+                        ["git", "-C", str(SS / path), "rev-parse", "HEAD^"],
+                        check=True, capture_output=True, text=True,
+                    ).stdout.strip()
+                    tree = subprocess.run(
+                        ["git", "-C", str(SS), "ls-tree", "HEAD", path],
+                        check=True, capture_output=True, text=True,
+                    ).stdout
+                    self.assertEqual(parent, tree.split()[2])
+                else:
+                    self.assertEqual(line[0], " ", "Submodule differs from parent gitlink")
+                self.assertEqual(pin["commit"], commit)
 
     def test_upstream_iccm_hash_retains_lock_gate(self):
         source = (SS / "third_party/caliptra-rtl/src/soc_ifc/rtl/"

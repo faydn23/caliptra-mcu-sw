@@ -1,20 +1,25 @@
-# HTG940 dual-MCU Caliptra integration
+# HTG940 dual MCU with shared USB PHY
 
 This branch targets the **HiTech Global HTG-940 / XCVU13P** FPGA.
-It adds **MCU1/MCI1 for USB DEV1**, while **MCU0/MCI0 retain USB DEV0**
-and ownership of shared hub/PHY initialization. There is still only one
-Caliptra Core, one USB compound/hub and one external USB3320 PHY.
-
-![HTG940 dual-MCU block diagram](hw/fpga/htg940/dual_mcu_block_diagram.svg)
+The selected profile is **two MCU/MCI pairs, full Caliptra Core, shared USB**
+with one external ULPI PHY. It publishes the folder-69 hardware using folder-68
+sources with the equivalent Boolean-to-`std_logic` correction now supplied
+upstream. No forced-mode, direct-clock or reset override is selected.
 
 - [HTG940 build guide, address map and ROM patching](hw/fpga/README.md)
 - [Build profiles and debug flow](hw/fpga/htg940_usb_min_ila/README.txt)
 - Branch: `htg940_dual_mcu_shared_usb`
-- Select **`DUAL_MCU FORCE_ULPI_MODE`** explicitly. These flags are not defaults.
+- Select **`DUAL_MCU USB_PHY_ILA`**: one 120 MHz ILA, 1024 samples, 30 probes.
+- USB2 is pinned to `1c62aaa5bb1c1036bf96ee3ef962139b6f722768`.
+- Upstream constrains PHY_MODE to ULPI on this ULPI-only hardware; software
+  still commands PHY register accesses. This is not unrestricted UTMI selection.
 - Source only: firmware binaries and generated FPGA outputs are not included.
-- RTL/source checks and block-design validation passed. Full dual-MCU FPGA
-  synthesis, timing/resource closure and board operation remain unverified.
-- MCU1 ROM is a zero-filled placeholder until patched with suitable firmware.
+- Folder-69 dual-MCU packaging/RTL and PHY startup simulation passed.
+  Both downstream devices passed the supplied USB Chapter 9 reports.
+  The hub L1 test failed; full compliance and authenticated recovery are
+  not established. See the [build instructions](hw/fpga/htg940/README.txt).
+- This preserves folder 69's dependency pins; it does not include the later
+  single-MCU main-plus-PR116 experiment.
 
 The existing software and emulator development instructions follow.
 
@@ -33,6 +38,9 @@ Do a full clone of the repository
 ```shell
 git clone --recursive --branch htg940_dual_mcu_shared_usb https://github.com/faydn23/caliptra-mcu-sw.git
 ```
+
+Follow [source preparation and FPGA build instructions](hw/fpga/htg940/README.txt)
+to fetch the manifest's exact dependency pins and apply the FPGA-only patches.
 
 Now you should be able to run all checks and builds:
 

@@ -10,6 +10,21 @@ proc min_one {objects label} {
 proc min_pin_net {pin} {
     return [min_one [get_nets -quiet -of_objects $pin] "net on $pin"]
 }
+proc min_boot_clock {mhz} {
+    set pin [min_one [get_pins -quiet -hier -filter \
+        {NAME =~ */htg940_clocks/inst/clkout1_buf/O}] "HTG940 Core clock buffer output"]
+    set cell [min_one [get_cells -quiet -of_objects $pin] "Core clock buffer"]
+    if {![string match BUFG* [get_property REF_NAME $cell]]} {
+        error "Core debug clock must be driven by a BUFG: $pin"
+    }
+    set net [min_pin_net $pin]
+    set clock [min_one [get_clocks -quiet -of_objects $pin] "active Core debug clock"]
+    set period [get_property PERIOD $clock]
+    if {abs($period - 1000.0 / $mhz) > 0.01} {
+        error "Core debug clock has period $period ns; expected $mhz MHz"
+    }
+    return [list $pin $net]
+}
 proc min_pad_buffer {port ref padpin} {
     set portObject [min_one [get_ports -quiet [list $port]] "port $port"]
     set nets [get_nets -quiet -segments -of_objects $portObject]
@@ -47,8 +62,12 @@ proc min_save_debug_clocks {path clockPins} {
         foreach line [split $text "\n"] {
             if {[regexp {^\s*connect_debug_port\s+(\S+)\s+} $line -> savedPort] &&
                 $savedPort eq $port} {
-                set line [format {connect_debug_port %s [get_nets -of_objects [get_pins %s]]} \
-                    $port [list $pin]]
+                set line [format {set htgSavedDebugClock [get_nets -quiet -of_objects [get_pins %s]]
+if {[llength $htgSavedDebugClock] != 1 || [llength [get_clocks -quiet -of_objects $htgSavedDebugClock]] == 0} {
+    error "Missing or inactive saved debug clock for %s"
+}
+connect_debug_port %s $htgSavedDebugClock} \
+                    [list $pin] $port $port]
                 incr count
             }
             lappend lines $line
@@ -62,10 +81,10 @@ proc min_save_debug_clocks {path clockPins} {
     puts -nonewline $fh $text
     close $fh
 }
-proc min_add_ila {name clk probes} {
+proc min_add_ila {name clk probes {depth 1024}} {
     create_debug_core $name ila
     set core [get_debug_cores $name]
-    set_property C_DATA_DEPTH 1024 $core
+    set_property C_DATA_DEPTH $depth $core
     set_property C_ADV_TRIGGER false $core
     set_property C_EN_STRG_QUAL false $core
     connect_debug_port $name/clk [get_nets [list $clk]]
@@ -85,6 +104,70 @@ proc min_add_ila {name clk probes} {
 set existing [lsearch -all -inline -not -exact [get_debug_cores -quiet] dbg_hub]
 if {[llength $existing] != 0} {
     error "Existing ILA found; reopen the clean synthesized design."
+}
+if {[info exists htgUsbPhyIla] && $htgUsbPhyIla} {
+    source [file join $diagnosticDir usb_phy_probes.tcl]
+    set probes {}
+    foreach spec $htg_usb_phy_schema {
+        lassign $spec instance label width expression
+        lappend probes [list $label [min_signal $instance htg_usb_$label $width]]
+    }
+    set daughterResets {}
+    foreach {port ref pad pin} {
+        usb_phy_resetn_i IBUF I O
+        usb_phy_resetn_o OBUF O I
+    } {
+        set cell [min_pad_buffer $port $ref $pad]
+        lappend daughterResets [min_pin_net [get_pins "$cell/$pin"]]
+    }
+    lappend probes [list daughter_phy_resets $daughterResets]
+    if {[llength $probes] > 30} {error "USB PHY ILA exceeds 30 probes"}
+    set clockPin [min_one [get_pins -quiet -hier -filter \
+        {NAME =~ */htg940_i3c_clocks/inst/clkout1_buf/O}] "120 MHz debug clock BUFG"]
+    set cell [min_one [get_cells -of_objects $clockPin] "120 MHz clock buffer"]
+    if {![string match BUFG* [get_property REF_NAME $cell]]} {
+        error "USB PHY ILA requires a BUFG clock"
+    }
+    set clock [min_one [get_clocks -quiet -of_objects $clockPin] "active 120 MHz debug clock"]
+    if {abs([get_property PERIOD $clock] - 1000.0/120) > 0.01} {
+        error "USB PHY ILA clock is not 120 MHz"
+    }
+    set debugClock [min_pin_net $clockPin]
+    set htgDebugClockPins [dict create usb_phy_ila/clk $clockPin dbg_hub/clk $clockPin]
+    puts "HTG_USB_PHY_PROBES_VALIDATED: [llength $probes] probes; 120 MHz independent digital sampling"
+    if {![info exists htgValidateOnly] || !$htgValidateOnly} {
+        min_add_ila usb_phy_ila $debugClock $probes 1024
+        set actual [lsearch -all -inline -not -exact [get_debug_cores -quiet] dbg_hub]
+        if {$actual ne [list usb_phy_ila]} {error "Expected exactly one USB PHY ILA: $actual"}
+        set debugHub [min_one [get_debug_cores -quiet dbg_hub] "debug hub"]
+        connect_debug_port dbg_hub/clk [get_nets [list $debugClock]]
+        set_property C_CLK_INPUT_FREQ_HZ 120000000 $debugHub
+    }
+    return
+}
+if {[info exists htgBootFlowIla] && $htgBootFlowIla} {
+    source [file join $diagnosticDir boot_flow_probes.tcl]
+    set probes {}
+    foreach spec $htg_boot_schema {
+        lassign $spec instance label expression width
+        lappend probes [list $label [min_signal $instance htg_boot_$label $width]]
+    }
+    lassign [min_boot_clock $htgCoreClockMHz] clockPin coreClock
+    set htgDebugClockPins [dict create \
+        boot_flow_ila/clk $clockPin dbg_hub/clk $clockPin]
+    puts "HTG_BOOT_FLOW_PROBES_VALIDATED: [llength $probes] probes, single Core clock domain; upstream monitor policy unchanged"
+    if {![info exists htgValidateOnly] || !$htgValidateOnly} {
+        min_add_ila boot_flow_ila $coreClock $probes 4096
+        set actual [lsearch -all -inline -not -exact [get_debug_cores -quiet] dbg_hub]
+        if {$actual ne [list boot_flow_ila]} {
+            error "Expected only the Boot Flow Monitor ILA, got $actual"
+        }
+        set debugHub [min_one [get_debug_cores -quiet dbg_hub] "debug hub"]
+        connect_debug_port dbg_hub/clk [get_nets [list $coreClock]]
+        set_property C_CLK_INPUT_FREQ_HZ [expr {$htgCoreClockMHz * 1000000}] $debugHub
+        puts "HTG_BOOT_FLOW_ILA_READY: 4096 samples; configure trigger_event == 1 at capture time"
+    }
+    return
 }
 set rx {}; set tx {}; set tristate {}
 for {set k 0} {$k < 8} {incr k} {

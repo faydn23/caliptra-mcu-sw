@@ -1,5 +1,5 @@
 diff --git a/src/aes/rtl/aes_mix_single_column.sv b/src/aes/rtl/aes_mix_single_column.sv
-index 6b7cfd1f5..cfad8d06b 100644
+index 6b7cfd1..cfad8d0 100644
 --- a/src/aes/rtl/aes_mix_single_column.sv
 +++ b/src/aes/rtl/aes_mix_single_column.sv
 @@ -26,45 +26,45 @@ module aes_mix_single_column (
