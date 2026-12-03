@@ -1,5 +1,10 @@
 # Caliptra MCU firmware and software
 
+**HTG940 FPGA branch:** this branch adds the **XCVU13P dual-MCU, no-ILA**
+build, not a VCK190 build. Start with the
+[HTG940 architecture and pipeline instructions](hw/fpga/htg940/README.md).
+The general software instructions below are retained from upstream.
+
 ## Building
 
 Install `rustup` to manage your Rust toolchain:
@@ -208,7 +213,30 @@ When implementing a new emulator peripheral and firmware driver, the workflow wi
 
 ## FPGA
 
-See [specification](https://chipsalliance.github.io/caliptra-mcu-sw/) for FPGA instructions.
+### HTG940 dual MCU (this branch)
 
-For the standalone, dual-MCU HTG940 build without ILAs, see the
-[pipeline handoff](hw/fpga/htg940/README.md).
+```mermaid
+flowchart LR
+    subgraph FPGA["HTG940 / XCVU13P - no ILAs"]
+        MCU0["MCU0 + MCI0"] <--> FABRIC["System interconnects"]
+        MCU1["MCU1 + MCI1"] <--> FABRIC
+        FABRIC <--> CORE["One Caliptra Core"]
+        FABRIC <--> USB["One shared USB compound"]
+    end
+    USB <--> PHY["External ULPI PHY"]
+    PHY <--> HOST["USB host"]
+```
+
+This is a logical overview, not a pin-level schematic. The two MCU/MCI
+pairs have separate MCU memories; USB and Caliptra Core are not duplicated.
+There is no ARM processing system, PetaLinux requirement, ILA or LTX in this
+HTG940 profile.
+
+See the [HTG940 pipeline handoff](hw/fpga/htg940/README.md) for the detailed
+architecture, source-resolution flow, firmware inputs and Vivado command.
+
+### Legacy VCK190 / Versal
+
+The [original FPGA guide](hw/fpga/README.md#legacy-vck190--versal-guide)
+and upstream [specification](https://chipsalliance.github.io/caliptra-mcu-sw/)
+describe the separate VCK190/Versal platform, not the HTG940 build above.

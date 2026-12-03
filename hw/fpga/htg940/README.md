@@ -7,6 +7,81 @@ Existing UART log/entropy control and physical ULPI IOBUFs are retained.
 It is a standalone Vivado entry point for an existing internal pipeline;
 no GitHub Actions runner, scheduler submission, or board programming is added.
 
+## HTG940 dual-MCU architecture
+
+**This is HTG940, not VCK190.** There is no ARM processing system or
+PetaLinux in this build. The legacy diagram in the parent FPGA guide applies
+only to VCK190/Versal.
+
+```mermaid
+flowchart TB
+    PC["Host PC / UART control and logs"]
+    subgraph FPGA["HTG940 / XCVU13P - dual MCU, no ILAs"]
+        UART["UART entropy/reset control<br/>and existing log bridge"]
+        subgraph PAIR0["MCU0 subsystem"]
+            MCU0["MCU0 + MCI0"]
+            MEM0["Private MCU0 SRAM"]
+            MCU0 --- MEM0
+        end
+        subgraph PAIR1["MCU1 subsystem"]
+            MCU1["MCU1 + MCI1"]
+            MEM1["Private MCU1 SRAM"]
+            MCU1 --- MEM1
+        end
+        FABRIC["System interconnects"]
+        ROM0["MCU0 ROM<br/>0xB0040000 / 128 KiB"]
+        ROM1["MCU1 ROM<br/>0xB0060000 / 128 KiB"]
+        CORE["One Caliptra Core<br/>with Core ROM"]
+        USB["One shared USB compound<br/>Hub + DEV0 + DEV1"]
+        OTHER["Shared wrapper / OTP / LCC / I3C"]
+        CLOCKS["Board clock generation<br/>Core/MCU: 60 MHz<br/>I3C: 120 MHz"]
+        MCU0 <--> FABRIC
+        MCU1 <--> FABRIC
+        FABRIC --- ROM0
+        FABRIC --- ROM1
+        FABRIC <--> CORE
+        FABRIC <--> USB
+        FABRIC <--> OTHER
+    end
+    PC <--> UART
+    USB <--> PHY["External ULPI PHY"]
+    PHY <--> HOST["USB host / test PC"]
+```
+
+This is a logical block diagram, not an exhaustive wiring or pinout drawing.
+Clock, reset, interrupt and log connections are omitted for clarity.
+MCU1 is an additional MCU/MCI with its own memories and local control
+connections, not a second complete Caliptra subsystem. The USB compound,
+external PHY and Caliptra Core remain single shared instances.
+The UART bridge retains the existing MCU0/Core log path; the figure does not
+imply a separate MCU1 UART log channel.
+
+MCU0 ROM is initialized from the supplied firmware. MCU1 ROM is initially
+a zero-filled placeholder and must be patched before programming, as described
+below. This no-ILA profile produces BIT/MMI, not an LTX probe file.
+
+## Build and firmware flow
+
+```mermaid
+flowchart TD
+    MAIN["Official caliptra-ss main<br/>or recorded subsystem SHA"] --> RESOLVE["prepare_ci.py --resolve"]
+    RESOLVE --> PINS["Exact recursive dependency pins<br/>including subsystem-pinned USB2"]
+    PINS --> OVERLAYS["Three required HTG940 portability overlays"]
+    OVERLAYS --> MANIFEST["Resolved source manifest"]
+    MANIFEST --> BUILD["run_ci.tcl<br/>HTG940 dual MCU / no ILAs"]
+    FW["External Core ROM, MCU0 ROM<br/>and flash image"] --> BUILD
+    BUILD --> CHECK["PREFLIGHT=TRUE<br/>Package and RTL elaboration only"]
+    BUILD --> FULL["Default path<br/>Synthesis and implementation"]
+    FULL --> BIT["Matching BIT + MMI<br/>and timing / DRC reports"]
+    BIT --> PATCH["htg940_update_roms.py"]
+    ROMS["Intended MCU0 and MCU1 ROMs"] --> PATCH
+    PATCH --> READY["ROM-patched BIT<br/>Board validation still required"]
+```
+
+The preflight and full-build boxes are alternative modes. Preflight alone
+does not produce a BIT/MMI. Neither path submits a scheduler job or programs
+the board.
+
 ## Requirements
 
 - Linux, Git, Python **3.10+**, `patch`, `sed`, and Vivado with XCVU13P device
@@ -20,6 +95,17 @@ no GitHub Actions runner, scheduler submission, or board programming is added.
   `flash_image.bin` (at most 2 MiB). Converters write MEM/COE files there.
   Supply inputs through your pipeline's existing artifact mechanism; no ROMs,
   firmware, generated images, or tool licenses are published in this repository.
+
+## 0. Check out the HTG940 branch
+
+```bash
+git clone --branch htg940-fpga_dual_mcu \
+  https://github.com/faydn23/caliptra-mcu-sw.git htg940-fpga
+cd htg940-fpga
+```
+
+The preparation step below initializes the subsystem dependencies; a recursive
+clone is not required.
 
 ## 1. Resolve official main once
 

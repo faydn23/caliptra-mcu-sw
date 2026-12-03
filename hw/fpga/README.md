@@ -14,6 +14,19 @@ See the License for the specific language governing permissions and<BR>
 limitations under the License.*_<BR>
 
 # **Caliptra FPGA Guide** #
+
+## HTG940 dual MCU (this branch)
+
+**For HTG940/XCVU13P, use the
+[HTG940 architecture diagrams and pipeline handoff](htg940/README.md).**
+That flow has two MCU/MCI pairs, one shared Caliptra Core and USB compound,
+and no ILAs. It does not use a VCK190 ARM processing system or PetaLinux.
+
+The diagram, requirements and instructions below are retained for the
+**legacy VCK190/Versal platform only**; they do not describe HTG940.
+
+## Legacy VCK190 / Versal guide
+
 FPGA provides a fast environment for software development and testing that is built on Caliptra Core and Subsystem RTL.
 The ARM CPU takes the place of an SOC manager and can drive stimulus to Caliptra SS over an AXI bus. In addition the Caliptra Core, MCU, and LCC JTAGs are connected to GPIO pins for debug and testing from the ARM CPU.
 
@@ -27,7 +40,7 @@ The ARM CPU takes the place of an SOC manager and can drive stimulus to Caliptra
 - Xilinx I3C
   - The FPGA instantiates an I3C host controller to communicate with the SS I3C. In order for the I3C controllers to reach I3C bus speeds a higher clock is needed. The FPGA modifies caliptra_ss_top to insert CDC logic and run the SS I3C at the same clock.
 
-![](./images/caliptra_ss_fpga_block_diagram.svg)
+![Legacy VCK190 / Versal block diagram, not HTG940](./images/caliptra_ss_fpga_block_diagram.svg)
 
 ### Requirements: ###
  - Vivado
