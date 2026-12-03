@@ -209,3 +209,6 @@ When implementing a new emulator peripheral and firmware driver, the workflow wi
 ## FPGA
 
 See [specification](https://chipsalliance.github.io/caliptra-mcu-sw/) for FPGA instructions.
+
+For the standalone, dual-MCU HTG940 build without ILAs, see the
+[pipeline handoff](hw/fpga/htg940/README.md).

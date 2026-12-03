@@ -17,7 +17,24 @@
 import axi_struct_pkg::*;
 import caliptra_fpga_realtime_regs_pkg::*;
 
+`include "common_defines.sv"
+`include "config_defines.svh"
+`include "caliptra_reg_defines.svh"
+`include "caliptra_macros.svh"
+`include "caliptra_ss_includes.svh"
+
 module caliptra_wrapper_top (
+`ifdef HTG940_ENTROPY_CONTROL
+    input wire [3:0] board_entropy_data,
+    input wire board_entropy_valid,
+    output wire board_entropy_req,
+    output wire board_mcu_log_valid,
+    output wire [7:0] board_mcu_log_byte,
+    output wire board_core_log_valid,
+    output wire [7:0] board_core_log_byte,
+
+`endif
+
     input bit core_clk,
     input bit i3c_clk,
 
@@ -25,16 +42,23 @@ module caliptra_wrapper_top (
     output wire xilinx_i3c_aresetn,
     (* syn_keep = "true", mark_debug = "true" *) output reg axi_reset,
 
-    // I3C signals from AXI I3C
-    (* syn_keep = "true", mark_debug = "true" *) input wire axi_i3c_scl_t,
-    (* syn_keep = "true", mark_debug = "true" *) input wire axi_i3c_scl_o,
-    (* syn_keep = "true", mark_debug = "true" *) input wire axi_i3c_scl_pullup_en,
-    (* syn_keep = "true", mark_debug = "true" *) input wire axi_i3c_sda_t,
-    (* syn_keep = "true", mark_debug = "true" *) input wire axi_i3c_sda_o,
-    (* syn_keep = "true", mark_debug = "true" *) input wire axi_i3c_sda_pullup_en,
+    // I3C signals to driver board
+    (* syn_keep = "true", mark_debug = "true" *) output reg EXT_SDA_UP,
+    (* syn_keep = "true", mark_debug = "true" *) output reg EXT_SDA_IN,
+    (* syn_keep = "true", mark_debug = "true" *) output reg EXT_SDA_EN,
+    (* syn_keep = "true", mark_debug = "true" *) input  reg EXT_SDA,
+    (* syn_keep = "true", mark_debug = "true" *) input  reg EXT_SCL,
+
+    // I3C signals from Xilinx I3C
+    (* syn_keep = "true", mark_debug = "true" *) input wire xilinx_scl_t,
+    (* syn_keep = "true", mark_debug = "true" *) input wire xilinx_scl_o,
+    (* syn_keep = "true", mark_debug = "true" *) input wire xilinx_scl_pullup_en,
+    (* syn_keep = "true", mark_debug = "true" *) input wire xilinx_sda_t,
+    (* syn_keep = "true", mark_debug = "true" *) input wire xilinx_sda_o,
+    (* syn_keep = "true", mark_debug = "true" *) input wire xilinx_sda_pullup_en,
     // I3C signals back to AXI I3C
-    (* syn_keep = "true", mark_debug = "true" *) output reg SCL,
-    (* syn_keep = "true", mark_debug = "true" *) output reg SDA,
+    (* syn_keep = "true", mark_debug = "true" *) output reg xilinx_scl,
+    (* syn_keep = "true", mark_debug = "true" *) output reg xilinx_sda,
 
     // Caliptra S_AXI Interface
     input  wire [31:0] S_AXI_CALIPTRA_AWADDR,
@@ -491,6 +515,158 @@ module caliptra_wrapper_top (
     (* syn_keep = "true", mark_debug = "true" *)input  wire                  S_AXI_OTP_WLAST,
     (* syn_keep = "true", mark_debug = "true" *)output wire [18:0] S_AXI_OTP_BID,
 
+    // External USB ULPI PHY Interface
+    input  logic       USB_ULPI_CLK,
+    inout  wire  [7:0] USB_ULPI_DATA,
+    input  logic       USB_ULPI_DIR,
+    input  logic       USB_ULPI_NXT,
+    output logic       USB_ULPI_STP,
+
+    // USB Host VBUS interface
+    //input  logic       USB_VBUS_VALID, 
+    //output logic       USB_VBUS_ENABLE,
+
+
+    // USB combo AXI: DEV0 CSR, OCP Recovery, hub control.
+    input  wire [31:0] S_AXI_USB_COMBO_AWADDR,
+    input  wire [1:0]  S_AXI_USB_COMBO_AWBURST,
+    input  wire [2:0]  S_AXI_USB_COMBO_AWSIZE,
+    input  wire [7:0]  S_AXI_USB_COMBO_AWLEN,
+    input  wire [31:0] S_AXI_USB_COMBO_AWUSER,
+    input  wire [15:0] S_AXI_USB_COMBO_AWID,
+    input  wire        S_AXI_USB_COMBO_AWLOCK,
+    input  wire        S_AXI_USB_COMBO_AWVALID,
+    output wire        S_AXI_USB_COMBO_AWREADY,
+    input  wire [31:0] S_AXI_USB_COMBO_WDATA,
+    input  wire [3:0]  S_AXI_USB_COMBO_WSTRB,
+    input  wire        S_AXI_USB_COMBO_WVALID,
+    output wire        S_AXI_USB_COMBO_WREADY,
+    input  wire        S_AXI_USB_COMBO_WLAST,
+    output wire [1:0]  S_AXI_USB_COMBO_BRESP,
+    output wire [15:0] S_AXI_USB_COMBO_BID,
+    output wire        S_AXI_USB_COMBO_BVALID,
+    input  wire        S_AXI_USB_COMBO_BREADY,
+    input  wire [31:0] S_AXI_USB_COMBO_ARADDR,
+    input  wire [1:0]  S_AXI_USB_COMBO_ARBURST,
+    input  wire [2:0]  S_AXI_USB_COMBO_ARSIZE,
+    input  wire [7:0]  S_AXI_USB_COMBO_ARLEN,
+    input  wire [31:0] S_AXI_USB_COMBO_ARUSER,
+    input  wire [15:0] S_AXI_USB_COMBO_ARID,
+    input  wire        S_AXI_USB_COMBO_ARLOCK,
+    input  wire        S_AXI_USB_COMBO_ARVALID,
+    output wire        S_AXI_USB_COMBO_ARREADY,
+    output wire [31:0] S_AXI_USB_COMBO_RDATA,
+    output wire [1:0]  S_AXI_USB_COMBO_RRESP,
+    output wire [15:0] S_AXI_USB_COMBO_RID,
+    output wire        S_AXI_USB_COMBO_RLAST,
+    output wire        S_AXI_USB_COMBO_RVALID,
+    input  wire        S_AXI_USB_COMBO_RREADY,
+
+    // USB DEV0 memory AXI interface.
+    input  wire [31:0] S_AXI_USB_DEV0_MEM_AWADDR,
+    input  wire [1:0]  S_AXI_USB_DEV0_MEM_AWBURST,
+    input  wire [2:0]  S_AXI_USB_DEV0_MEM_AWSIZE,
+    input  wire [7:0]  S_AXI_USB_DEV0_MEM_AWLEN,
+    input  wire [31:0] S_AXI_USB_DEV0_MEM_AWUSER,
+    input  wire [15:0] S_AXI_USB_DEV0_MEM_AWID,
+    input  wire        S_AXI_USB_DEV0_MEM_AWLOCK,
+    input  wire        S_AXI_USB_DEV0_MEM_AWVALID,
+    output wire        S_AXI_USB_DEV0_MEM_AWREADY,
+    input  wire [31:0] S_AXI_USB_DEV0_MEM_WDATA,
+    input  wire [3:0]  S_AXI_USB_DEV0_MEM_WSTRB,
+    input  wire        S_AXI_USB_DEV0_MEM_WVALID,
+    output wire        S_AXI_USB_DEV0_MEM_WREADY,
+    input  wire        S_AXI_USB_DEV0_MEM_WLAST,
+    output wire [1:0]  S_AXI_USB_DEV0_MEM_BRESP,
+    output wire [15:0] S_AXI_USB_DEV0_MEM_BID,
+    output wire        S_AXI_USB_DEV0_MEM_BVALID,
+    input  wire        S_AXI_USB_DEV0_MEM_BREADY,
+    input  wire [31:0] S_AXI_USB_DEV0_MEM_ARADDR,
+    input  wire [1:0]  S_AXI_USB_DEV0_MEM_ARBURST,
+    input  wire [2:0]  S_AXI_USB_DEV0_MEM_ARSIZE,
+    input  wire [7:0]  S_AXI_USB_DEV0_MEM_ARLEN,
+    input  wire [31:0] S_AXI_USB_DEV0_MEM_ARUSER,
+    input  wire [15:0] S_AXI_USB_DEV0_MEM_ARID,
+    input  wire        S_AXI_USB_DEV0_MEM_ARLOCK,
+    input  wire        S_AXI_USB_DEV0_MEM_ARVALID,
+    output wire        S_AXI_USB_DEV0_MEM_ARREADY,
+    output wire [31:0] S_AXI_USB_DEV0_MEM_RDATA,
+    output wire [1:0]  S_AXI_USB_DEV0_MEM_RRESP,
+    output wire [15:0] S_AXI_USB_DEV0_MEM_RID,
+    output wire        S_AXI_USB_DEV0_MEM_RLAST,
+    output wire        S_AXI_USB_DEV0_MEM_RVALID,
+    input  wire        S_AXI_USB_DEV0_MEM_RREADY,
+
+    // USB DEV1 CSR AXI interface.
+    input  wire [31:0] S_AXI_USB_DEV1_CSR_AWADDR,
+    input  wire [1:0]  S_AXI_USB_DEV1_CSR_AWBURST,
+    input  wire [2:0]  S_AXI_USB_DEV1_CSR_AWSIZE,
+    input  wire [7:0]  S_AXI_USB_DEV1_CSR_AWLEN,
+    input  wire [31:0] S_AXI_USB_DEV1_CSR_AWUSER,
+    input  wire [15:0] S_AXI_USB_DEV1_CSR_AWID,
+    input  wire        S_AXI_USB_DEV1_CSR_AWLOCK,
+    input  wire        S_AXI_USB_DEV1_CSR_AWVALID,
+    output wire        S_AXI_USB_DEV1_CSR_AWREADY,
+    input  wire [31:0] S_AXI_USB_DEV1_CSR_WDATA,
+    input  wire [3:0]  S_AXI_USB_DEV1_CSR_WSTRB,
+    input  wire        S_AXI_USB_DEV1_CSR_WVALID,
+    output wire        S_AXI_USB_DEV1_CSR_WREADY,
+    input  wire        S_AXI_USB_DEV1_CSR_WLAST,
+    output wire [1:0]  S_AXI_USB_DEV1_CSR_BRESP,
+    output wire [15:0] S_AXI_USB_DEV1_CSR_BID,
+    output wire        S_AXI_USB_DEV1_CSR_BVALID,
+    input  wire        S_AXI_USB_DEV1_CSR_BREADY,
+    input  wire [31:0] S_AXI_USB_DEV1_CSR_ARADDR,
+    input  wire [1:0]  S_AXI_USB_DEV1_CSR_ARBURST,
+    input  wire [2:0]  S_AXI_USB_DEV1_CSR_ARSIZE,
+    input  wire [7:0]  S_AXI_USB_DEV1_CSR_ARLEN,
+    input  wire [31:0] S_AXI_USB_DEV1_CSR_ARUSER,
+    input  wire [15:0] S_AXI_USB_DEV1_CSR_ARID,
+    input  wire        S_AXI_USB_DEV1_CSR_ARLOCK,
+    input  wire        S_AXI_USB_DEV1_CSR_ARVALID,
+    output wire        S_AXI_USB_DEV1_CSR_ARREADY,
+    output wire [31:0] S_AXI_USB_DEV1_CSR_RDATA,
+    output wire [1:0]  S_AXI_USB_DEV1_CSR_RRESP,
+    output wire [15:0] S_AXI_USB_DEV1_CSR_RID,
+    output wire        S_AXI_USB_DEV1_CSR_RLAST,
+    output wire        S_AXI_USB_DEV1_CSR_RVALID,
+    input  wire        S_AXI_USB_DEV1_CSR_RREADY,
+
+    // USB DEV1 memory AXI interface.
+    input  wire [31:0] S_AXI_USB_DEV1_MEM_AWADDR,
+    input  wire [1:0]  S_AXI_USB_DEV1_MEM_AWBURST,
+    input  wire [2:0]  S_AXI_USB_DEV1_MEM_AWSIZE,
+    input  wire [7:0]  S_AXI_USB_DEV1_MEM_AWLEN,
+    input  wire [31:0] S_AXI_USB_DEV1_MEM_AWUSER,
+    input  wire [15:0] S_AXI_USB_DEV1_MEM_AWID,
+    input  wire        S_AXI_USB_DEV1_MEM_AWLOCK,
+    input  wire        S_AXI_USB_DEV1_MEM_AWVALID,
+    output wire        S_AXI_USB_DEV1_MEM_AWREADY,
+    input  wire [31:0] S_AXI_USB_DEV1_MEM_WDATA,
+    input  wire [3:0]  S_AXI_USB_DEV1_MEM_WSTRB,
+    input  wire        S_AXI_USB_DEV1_MEM_WVALID,
+    output wire        S_AXI_USB_DEV1_MEM_WREADY,
+    input  wire        S_AXI_USB_DEV1_MEM_WLAST,
+    output wire [1:0]  S_AXI_USB_DEV1_MEM_BRESP,
+    output wire [15:0] S_AXI_USB_DEV1_MEM_BID,
+    output wire        S_AXI_USB_DEV1_MEM_BVALID,
+    input  wire        S_AXI_USB_DEV1_MEM_BREADY,
+    input  wire [31:0] S_AXI_USB_DEV1_MEM_ARADDR,
+    input  wire [1:0]  S_AXI_USB_DEV1_MEM_ARBURST,
+    input  wire [2:0]  S_AXI_USB_DEV1_MEM_ARSIZE,
+    input  wire [7:0]  S_AXI_USB_DEV1_MEM_ARLEN,
+    input  wire [31:0] S_AXI_USB_DEV1_MEM_ARUSER,
+    input  wire [15:0] S_AXI_USB_DEV1_MEM_ARID,
+    input  wire        S_AXI_USB_DEV1_MEM_ARLOCK,
+    input  wire        S_AXI_USB_DEV1_MEM_ARVALID,
+    output wire        S_AXI_USB_DEV1_MEM_ARREADY,
+    output wire [31:0] S_AXI_USB_DEV1_MEM_RDATA,
+    output wire [1:0]  S_AXI_USB_DEV1_MEM_RRESP,
+    output wire [15:0] S_AXI_USB_DEV1_MEM_RID,
+    output wire        S_AXI_USB_DEV1_MEM_RLAST,
+    output wire        S_AXI_USB_DEV1_MEM_RVALID,
+    input  wire        S_AXI_USB_DEV1_MEM_RREADY,
+
     // ROM AXI Interface
     input  logic rom_backdoor_clk,
     input  logic rom_backdoor_en,
@@ -567,7 +743,10 @@ module caliptra_wrapper_top (
     output	wire [1:0]                S_AXI_WRAPPER_RRESP
     );
 
-    axi4lite_intf wrapper_s_axil ();
+    axi4lite_intf #(
+    .DATA_WIDTH(32),
+    .ADDR_WIDTH(32)
+    ) wrapper_s_axil ();
 
     caliptra_fpga_realtime_regs__in_t hwif_in;
     caliptra_fpga_realtime_regs__out_t hwif_out;
@@ -613,19 +792,27 @@ module caliptra_wrapper_top (
     assign ARM_USER = hwif_out.interface_regs.arm_user.arm_user.value;
     assign xilinx_i3c_aresetn = axi_reset;
 
-    // When sw sets trigger_axi_reset, assert the reset for 0xF cycles (requirement is 4 cycles).
+    // S_AXI_WRAPPER_ARESETN is the board/system reset. Hold the internal
+    // active-low reset for another 0xF core-clock cycles after it is released.
+    // A software request can subsequently generate the same reset pulse.
     (* syn_keep = "true", mark_debug = "true" *) reg [3:0] axi_reset_counter;
     (* syn_keep = "true", mark_debug = "true" *) reg axi_reset_triggered;
-    always@(posedge core_clk) begin
-        axi_reset_triggered <= hwif_out.interface_regs.control.trigger_axi_reset.value;
-        if (hwif_out.interface_regs.control.trigger_axi_reset.value && ~axi_reset_triggered) begin
-            axi_reset_counter <= 4'hf;
-            axi_reset <= 0;
-        end else if (axi_reset_counter > 4'h0) begin
-            axi_reset <= 0;
-            axi_reset_counter <= axi_reset_counter - 1;
+    always @(posedge core_clk or negedge S_AXI_WRAPPER_ARESETN) begin
+        if (!S_AXI_WRAPPER_ARESETN) begin
+            axi_reset_counter   <= 4'hf;
+            axi_reset_triggered <= 1'b0;
+            axi_reset           <= 1'b0;
         end else begin
-            axi_reset <= 1;
+            axi_reset_triggered <= hwif_out.interface_regs.control.trigger_axi_reset.value;
+            if (hwif_out.interface_regs.control.trigger_axi_reset.value && ~axi_reset_triggered) begin
+                axi_reset_counter <= 4'hf;
+                axi_reset         <= 1'b0;
+            end else if (axi_reset_counter != 4'h0) begin
+                axi_reset_counter <= axi_reset_counter - 1'b1;
+                axi_reset         <= 1'b0;
+            end else begin
+                axi_reset <= 1'b1;
+            end
         end
     end
 
@@ -760,7 +947,7 @@ module caliptra_wrapper_top (
 
 `endif
     el2_mem_if el2_mem_export();
-    mldsa_mem_if mldsa_memory_export();
+    abr_mem_if abr_memory_export();
 
     // TRNG Interface
     logic etrng_req;
@@ -772,9 +959,12 @@ caliptra_veer_sram_export veer_sram_export_inst (
     .el2_mem_export(el2_mem_export.veer_sram_sink)
 );
 
-mldsa_mem_top mldsa_mem_top_inst (
+abr_mem_top #(
+    .MASKING_EN(1),
+    .SRAM_LATENCY(1)
+) abr_mem_top_inst (
     .clk_i(core_clk),
-    .mldsa_memory_export(mldsa_memory_export.resp)
+    .abr_memory_export(abr_memory_export.resp)
 );
 
 // Mailbox RAM
@@ -820,6 +1010,89 @@ mbox_ram1 (
 );
 
 // SRAM for imem/ROM
+`ifdef HTG940_FPGA
+
+// HTG940_SYMMETRIC_ROM_PORTS: imem_inst1
+logic [63:0] htg_cptra_rom_rdata;
+logic htg_cptra_rom_upper_q;
+
+always_ff @(posedge core_clk) begin
+    if (rom_backdoor_rst)
+        htg_cptra_rom_upper_q <= 1'b0;
+    else if (rom_backdoor_en && !(|rom_backdoor_we))
+        htg_cptra_rom_upper_q <= rom_backdoor_addr[0];
+end
+
+assign rom_backdoor_rddata = htg_cptra_rom_upper_q
+    ? htg_cptra_rom_rdata[63:32]
+    : htg_cptra_rom_rdata[31:0];
+
+xpm_memory_tdpram #(
+    .ADDR_WIDTH_A(`CALIPTRA_IMEM_ADDR_WIDTH), // DECIMAL
+    .ADDR_WIDTH_B(15),              // DECIMAL
+    .AUTO_SLEEP_TIME(0),            // DECIMAL
+    .BYTE_WRITE_WIDTH_A(8),        // DECIMAL
+    .BYTE_WRITE_WIDTH_B(8),         // DECIMAL
+    .CASCADE_HEIGHT(0),             // DECIMAL
+    .CLOCKING_MODE("common_clock"), // String
+    .ECC_MODE("no_ecc"),            // String
+`ifdef HTG940_FPGA
+    .MEMORY_INIT_FILE("caliptra_rom.mem"), // String
+`else
+    .MEMORY_INIT_FILE("none"),      // String
+`endif
+    .MEMORY_INIT_PARAM("0"),        // String
+    .MEMORY_OPTIMIZATION("false"),  // String
+    .MEMORY_PRIMITIVE("block"),      // String
+    .MEMORY_SIZE(96*1024*8),        // DECIMAL
+    .MESSAGE_CONTROL(0),            // DECIMAL
+    .READ_DATA_WIDTH_A(64),         // DECIMAL
+    .READ_DATA_WIDTH_B(64),         // DECIMAL
+    .READ_LATENCY_A(1),             // DECIMAL
+    .READ_LATENCY_B(1),             // DECIMAL
+    .READ_RESET_VALUE_A("0"),       // String
+    .READ_RESET_VALUE_B("0"),       // String
+    .RST_MODE_A("SYNC"),            // String
+    .RST_MODE_B("SYNC"),            // String
+    .SIM_ASSERT_CHK(0),             // DECIMAL; 0=disable simulation messages, 1=enable simulation messages
+    .USE_EMBEDDED_CONSTRAINT(0),    // DECIMAL
+    .USE_MEM_INIT(1),               // DECIMAL
+    .USE_MEM_INIT_MMI(1),           // DECIMAL
+    .WAKEUP_TIME("disable_sleep"),  // String
+    .WRITE_DATA_WIDTH_A(64),        // DECIMAL
+    .WRITE_DATA_WIDTH_B(64),        // DECIMAL
+    .WRITE_MODE_A("no_change"),     // String
+    .WRITE_MODE_B("no_change"),     // String
+    .WRITE_PROTECT(1)               // DECIMAL
+)
+imem_inst1 (
+    .dbiterra(),
+    .dbiterrb(),
+    .douta(imem_rdata),
+    .doutb(htg_cptra_rom_rdata),
+    .sbiterra(),
+    .sbiterrb(),
+    .addra(imem_addr),
+    .addrb((rom_backdoor_addr >> 1)),
+    .clka(core_clk),
+    .clkb(core_clk),
+    .dina(0),
+    .dinb({rom_backdoor_wrdata, rom_backdoor_wrdata}),
+    .ena(imem_cs),
+    .enb(rom_backdoor_en),
+    .injectdbiterra(0),
+    .injectdbiterrb(0),
+    .injectsbiterra(0),
+    .injectsbiterrb(0),
+    .regcea(1),
+    .regceb(1),
+    .rsta(rom_backdoor_rst),
+    .rstb(rom_backdoor_rst),
+    .sleep(0),
+    .wea(8'h0),
+    .web((rom_backdoor_addr[0] ? {rom_backdoor_we, 4'b0000} : {4'b0000, rom_backdoor_we}))
+);
+`else
 xpm_memory_tdpram #(
     .ADDR_WIDTH_A(`CALIPTRA_IMEM_ADDR_WIDTH), // DECIMAL
     .ADDR_WIDTH_B(15),              // DECIMAL
@@ -829,7 +1102,11 @@ xpm_memory_tdpram #(
     .CASCADE_HEIGHT(0),             // DECIMAL
     .CLOCKING_MODE("common_clock"), // String
     .ECC_MODE("no_ecc"),            // String
+`ifdef HTG940_FPGA
+    .MEMORY_INIT_FILE("caliptra_rom.mem"), // String
+`else
     .MEMORY_INIT_FILE("none"),      // String
+`endif
     .MEMORY_INIT_PARAM("0"),        // String
     .MEMORY_OPTIMIZATION("false"),  // String
     .MEMORY_PRIMITIVE("auto"),      // String
@@ -881,6 +1158,7 @@ imem_inst1 (
     .wea(8'h0),
     .web(rom_backdoor_we)
 );
+`endif
 
 
 logic fifo_write_en;
@@ -1077,6 +1355,20 @@ msg_fifo_inst (
 // ========================== End Message FIFO ==========================
 
 
+// HTG940_ENTROPY_CONTROL_V1
+`ifdef HTG940_ENTROPY_CONTROL
+    assign itrng_data = board_entropy_data;
+    assign itrng_valid = board_entropy_valid;
+    assign board_entropy_req = etrng_req;
+    assign board_mcu_log_valid = axi_reset && dbg_fifo_wr_en &&
+        hwif_out.fifo_regs.dbg_fifo_push.in_data.value[8];
+    assign board_mcu_log_byte = dbg_log;
+    assign board_core_log_valid = cptra_rst_b && fifo_write_en;
+    assign board_core_log_byte = fifo_char;
+    // The board feeder owns its FIFO; legacy software FIFO is absent in this mode.
+    assign hwif_in.fifo_regs.itrng_fifo_status.itrng_fifo_empty.next = 1'b1;
+    assign hwif_in.fifo_regs.itrng_fifo_status.itrng_fifo_full.next = 1'b0;
+`else
 `ifdef CALIPTRA_INTERNAL_TRNG
 // Registers and FIFO for ITRNG entropy
 
@@ -1149,6 +1441,8 @@ trng_fifo_inst (
 // ETRNG case
     assign itrng_data  = 4'b0;
     assign itrng_valid = 1'b0;
+`endif
+
 `endif
 
 // Track how many cycles Caliptra has been out of reset for timestamping events
@@ -1261,6 +1555,99 @@ assign S_AXI_MCU_ROM_RLAST  = cptra_ss_mcu_rom_s_axi_if.rlast;
 assign S_AXI_MCU_ROM_RVALID = cptra_ss_mcu_rom_s_axi_if.rvalid;
 assign cptra_ss_mcu_rom_s_axi_if.rready = S_AXI_MCU_ROM_RREADY;
 
+// S_AXI_USB_DEV AXI Subordinate for USB register access
+axi_if #(
+    .AW(32),
+    .DW(`CALIPTRA_AXI_DATA_WIDTH),
+    .IW(`CALIPTRA_AXI_ID_WIDTH),
+    .UW(`CALIPTRA_AXI_USER_WIDTH)
+) cptra_ss_usb_combo_s_axi_if (.clk(core_clk), .rst_n(axi_reset));
+assign cptra_ss_usb_combo_s_axi_if.awaddr={12'h000, S_AXI_USB_COMBO_AWADDR[19:0]}; assign cptra_ss_usb_combo_s_axi_if.awburst=S_AXI_USB_COMBO_AWBURST; assign cptra_ss_usb_combo_s_axi_if.awsize=S_AXI_USB_COMBO_AWSIZE; assign cptra_ss_usb_combo_s_axi_if.awlen=S_AXI_USB_COMBO_AWLEN; assign cptra_ss_usb_combo_s_axi_if.awuser=S_AXI_USB_COMBO_AWUSER; assign cptra_ss_usb_combo_s_axi_if.awid=S_AXI_USB_COMBO_AWID; assign cptra_ss_usb_combo_s_axi_if.awlock=S_AXI_USB_COMBO_AWLOCK; assign cptra_ss_usb_combo_s_axi_if.awvalid=S_AXI_USB_COMBO_AWVALID; assign S_AXI_USB_COMBO_AWREADY=cptra_ss_usb_combo_s_axi_if.awready;
+assign cptra_ss_usb_combo_s_axi_if.wdata=S_AXI_USB_COMBO_WDATA; assign cptra_ss_usb_combo_s_axi_if.wstrb=S_AXI_USB_COMBO_WSTRB; assign cptra_ss_usb_combo_s_axi_if.wvalid=S_AXI_USB_COMBO_WVALID; assign S_AXI_USB_COMBO_WREADY=cptra_ss_usb_combo_s_axi_if.wready; assign cptra_ss_usb_combo_s_axi_if.wlast=S_AXI_USB_COMBO_WLAST;
+assign S_AXI_USB_COMBO_BRESP=cptra_ss_usb_combo_s_axi_if.bresp; assign S_AXI_USB_COMBO_BID=cptra_ss_usb_combo_s_axi_if.bid; assign S_AXI_USB_COMBO_BVALID=cptra_ss_usb_combo_s_axi_if.bvalid; assign cptra_ss_usb_combo_s_axi_if.bready=S_AXI_USB_COMBO_BREADY;
+assign cptra_ss_usb_combo_s_axi_if.araddr={12'h000, S_AXI_USB_COMBO_ARADDR[19:0]}; assign cptra_ss_usb_combo_s_axi_if.arburst=S_AXI_USB_COMBO_ARBURST; assign cptra_ss_usb_combo_s_axi_if.arsize=S_AXI_USB_COMBO_ARSIZE; assign cptra_ss_usb_combo_s_axi_if.arlen=S_AXI_USB_COMBO_ARLEN; assign cptra_ss_usb_combo_s_axi_if.aruser=S_AXI_USB_COMBO_ARUSER; assign cptra_ss_usb_combo_s_axi_if.arid=S_AXI_USB_COMBO_ARID; assign cptra_ss_usb_combo_s_axi_if.arlock=S_AXI_USB_COMBO_ARLOCK; assign cptra_ss_usb_combo_s_axi_if.arvalid=S_AXI_USB_COMBO_ARVALID; assign S_AXI_USB_COMBO_ARREADY=cptra_ss_usb_combo_s_axi_if.arready;
+assign S_AXI_USB_COMBO_RDATA=cptra_ss_usb_combo_s_axi_if.rdata; assign S_AXI_USB_COMBO_RRESP=cptra_ss_usb_combo_s_axi_if.rresp; assign S_AXI_USB_COMBO_RID=cptra_ss_usb_combo_s_axi_if.rid; assign S_AXI_USB_COMBO_RLAST=cptra_ss_usb_combo_s_axi_if.rlast; assign S_AXI_USB_COMBO_RVALID=cptra_ss_usb_combo_s_axi_if.rvalid; assign cptra_ss_usb_combo_s_axi_if.rready=S_AXI_USB_COMBO_RREADY;
+
+// S_AXI_USB_HOST AXI Subordinate for USB register access
+axi_if #(
+    .AW(32),
+    .DW(`CALIPTRA_AXI_DATA_WIDTH),
+    .IW(`CALIPTRA_AXI_ID_WIDTH),
+    .UW(`CALIPTRA_AXI_USER_WIDTH)
+) cptra_ss_usb_dev0_mem_s_axi_if (.clk(core_clk), .rst_n(axi_reset));
+assign cptra_ss_usb_dev0_mem_s_axi_if.awaddr={12'h000, S_AXI_USB_DEV0_MEM_AWADDR[19:0]}; assign cptra_ss_usb_dev0_mem_s_axi_if.awburst=S_AXI_USB_DEV0_MEM_AWBURST; assign cptra_ss_usb_dev0_mem_s_axi_if.awsize=S_AXI_USB_DEV0_MEM_AWSIZE; assign cptra_ss_usb_dev0_mem_s_axi_if.awlen=S_AXI_USB_DEV0_MEM_AWLEN; assign cptra_ss_usb_dev0_mem_s_axi_if.awuser=S_AXI_USB_DEV0_MEM_AWUSER; assign cptra_ss_usb_dev0_mem_s_axi_if.awid=S_AXI_USB_DEV0_MEM_AWID; assign cptra_ss_usb_dev0_mem_s_axi_if.awlock=S_AXI_USB_DEV0_MEM_AWLOCK; assign cptra_ss_usb_dev0_mem_s_axi_if.awvalid=S_AXI_USB_DEV0_MEM_AWVALID; assign S_AXI_USB_DEV0_MEM_AWREADY=cptra_ss_usb_dev0_mem_s_axi_if.awready;
+assign cptra_ss_usb_dev0_mem_s_axi_if.wdata=S_AXI_USB_DEV0_MEM_WDATA; assign cptra_ss_usb_dev0_mem_s_axi_if.wstrb=S_AXI_USB_DEV0_MEM_WSTRB; assign cptra_ss_usb_dev0_mem_s_axi_if.wvalid=S_AXI_USB_DEV0_MEM_WVALID; assign S_AXI_USB_DEV0_MEM_WREADY=cptra_ss_usb_dev0_mem_s_axi_if.wready; assign cptra_ss_usb_dev0_mem_s_axi_if.wlast=S_AXI_USB_DEV0_MEM_WLAST;
+assign S_AXI_USB_DEV0_MEM_BRESP=cptra_ss_usb_dev0_mem_s_axi_if.bresp; assign S_AXI_USB_DEV0_MEM_BID=cptra_ss_usb_dev0_mem_s_axi_if.bid; assign S_AXI_USB_DEV0_MEM_BVALID=cptra_ss_usb_dev0_mem_s_axi_if.bvalid; assign cptra_ss_usb_dev0_mem_s_axi_if.bready=S_AXI_USB_DEV0_MEM_BREADY;
+assign cptra_ss_usb_dev0_mem_s_axi_if.araddr={12'h000, S_AXI_USB_DEV0_MEM_ARADDR[19:0]}; assign cptra_ss_usb_dev0_mem_s_axi_if.arburst=S_AXI_USB_DEV0_MEM_ARBURST; assign cptra_ss_usb_dev0_mem_s_axi_if.arsize=S_AXI_USB_DEV0_MEM_ARSIZE; assign cptra_ss_usb_dev0_mem_s_axi_if.arlen=S_AXI_USB_DEV0_MEM_ARLEN; assign cptra_ss_usb_dev0_mem_s_axi_if.aruser=S_AXI_USB_DEV0_MEM_ARUSER; assign cptra_ss_usb_dev0_mem_s_axi_if.arid=S_AXI_USB_DEV0_MEM_ARID; assign cptra_ss_usb_dev0_mem_s_axi_if.arlock=S_AXI_USB_DEV0_MEM_ARLOCK; assign cptra_ss_usb_dev0_mem_s_axi_if.arvalid=S_AXI_USB_DEV0_MEM_ARVALID; assign S_AXI_USB_DEV0_MEM_ARREADY=cptra_ss_usb_dev0_mem_s_axi_if.arready;
+assign S_AXI_USB_DEV0_MEM_RDATA=cptra_ss_usb_dev0_mem_s_axi_if.rdata; assign S_AXI_USB_DEV0_MEM_RRESP=cptra_ss_usb_dev0_mem_s_axi_if.rresp; assign S_AXI_USB_DEV0_MEM_RID=cptra_ss_usb_dev0_mem_s_axi_if.rid; assign S_AXI_USB_DEV0_MEM_RLAST=cptra_ss_usb_dev0_mem_s_axi_if.rlast; assign S_AXI_USB_DEV0_MEM_RVALID=cptra_ss_usb_dev0_mem_s_axi_if.rvalid; assign cptra_ss_usb_dev0_mem_s_axi_if.rready=S_AXI_USB_DEV0_MEM_RREADY;
+
+// S_AXI_USB_DMA AXI Subordinate for USB register access
+axi_if #(
+    .AW(32),
+    .DW(`CALIPTRA_AXI_DATA_WIDTH),
+    .IW(`CALIPTRA_AXI_ID_WIDTH),
+    .UW(`CALIPTRA_AXI_USER_WIDTH)
+) cptra_ss_usb_dev1_csr_s_axi_if (.clk(core_clk), .rst_n(axi_reset));
+assign cptra_ss_usb_dev1_csr_s_axi_if.awaddr={12'h000, S_AXI_USB_DEV1_CSR_AWADDR[19:0]}; assign cptra_ss_usb_dev1_csr_s_axi_if.awburst=S_AXI_USB_DEV1_CSR_AWBURST; assign cptra_ss_usb_dev1_csr_s_axi_if.awsize=S_AXI_USB_DEV1_CSR_AWSIZE; assign cptra_ss_usb_dev1_csr_s_axi_if.awlen=S_AXI_USB_DEV1_CSR_AWLEN; assign cptra_ss_usb_dev1_csr_s_axi_if.awuser=S_AXI_USB_DEV1_CSR_AWUSER; assign cptra_ss_usb_dev1_csr_s_axi_if.awid=S_AXI_USB_DEV1_CSR_AWID; assign cptra_ss_usb_dev1_csr_s_axi_if.awlock=S_AXI_USB_DEV1_CSR_AWLOCK; assign cptra_ss_usb_dev1_csr_s_axi_if.awvalid=S_AXI_USB_DEV1_CSR_AWVALID; assign S_AXI_USB_DEV1_CSR_AWREADY=cptra_ss_usb_dev1_csr_s_axi_if.awready;
+assign cptra_ss_usb_dev1_csr_s_axi_if.wdata=S_AXI_USB_DEV1_CSR_WDATA; assign cptra_ss_usb_dev1_csr_s_axi_if.wstrb=S_AXI_USB_DEV1_CSR_WSTRB; assign cptra_ss_usb_dev1_csr_s_axi_if.wvalid=S_AXI_USB_DEV1_CSR_WVALID; assign S_AXI_USB_DEV1_CSR_WREADY=cptra_ss_usb_dev1_csr_s_axi_if.wready; assign cptra_ss_usb_dev1_csr_s_axi_if.wlast=S_AXI_USB_DEV1_CSR_WLAST;
+assign S_AXI_USB_DEV1_CSR_BRESP=cptra_ss_usb_dev1_csr_s_axi_if.bresp; assign S_AXI_USB_DEV1_CSR_BID=cptra_ss_usb_dev1_csr_s_axi_if.bid; assign S_AXI_USB_DEV1_CSR_BVALID=cptra_ss_usb_dev1_csr_s_axi_if.bvalid; assign cptra_ss_usb_dev1_csr_s_axi_if.bready=S_AXI_USB_DEV1_CSR_BREADY;
+assign cptra_ss_usb_dev1_csr_s_axi_if.araddr={12'h000, S_AXI_USB_DEV1_CSR_ARADDR[19:0]}; assign cptra_ss_usb_dev1_csr_s_axi_if.arburst=S_AXI_USB_DEV1_CSR_ARBURST; assign cptra_ss_usb_dev1_csr_s_axi_if.arsize=S_AXI_USB_DEV1_CSR_ARSIZE; assign cptra_ss_usb_dev1_csr_s_axi_if.arlen=S_AXI_USB_DEV1_CSR_ARLEN; assign cptra_ss_usb_dev1_csr_s_axi_if.aruser=S_AXI_USB_DEV1_CSR_ARUSER; assign cptra_ss_usb_dev1_csr_s_axi_if.arid=S_AXI_USB_DEV1_CSR_ARID; assign cptra_ss_usb_dev1_csr_s_axi_if.arlock=S_AXI_USB_DEV1_CSR_ARLOCK; assign cptra_ss_usb_dev1_csr_s_axi_if.arvalid=S_AXI_USB_DEV1_CSR_ARVALID; assign S_AXI_USB_DEV1_CSR_ARREADY=cptra_ss_usb_dev1_csr_s_axi_if.arready;
+assign S_AXI_USB_DEV1_CSR_RDATA=cptra_ss_usb_dev1_csr_s_axi_if.rdata; assign S_AXI_USB_DEV1_CSR_RRESP=cptra_ss_usb_dev1_csr_s_axi_if.rresp; assign S_AXI_USB_DEV1_CSR_RID=cptra_ss_usb_dev1_csr_s_axi_if.rid; assign S_AXI_USB_DEV1_CSR_RLAST=cptra_ss_usb_dev1_csr_s_axi_if.rlast; assign S_AXI_USB_DEV1_CSR_RVALID=cptra_ss_usb_dev1_csr_s_axi_if.rvalid; assign cptra_ss_usb_dev1_csr_s_axi_if.rready=S_AXI_USB_DEV1_CSR_RREADY;
+
+// S_AXI_USB_DMA AXI Subordinate for USB register access
+axi_if #(
+    .AW(32),
+    .DW(`CALIPTRA_AXI_DATA_WIDTH),
+    .IW(`CALIPTRA_AXI_ID_WIDTH),
+    .UW(`CALIPTRA_AXI_USER_WIDTH)
+) cptra_ss_usb_dev1_mem_s_axi_if (.clk(core_clk), .rst_n(axi_reset));
+assign cptra_ss_usb_dev1_mem_s_axi_if.awaddr={12'h000, S_AXI_USB_DEV1_MEM_AWADDR[19:0]}; assign cptra_ss_usb_dev1_mem_s_axi_if.awburst=S_AXI_USB_DEV1_MEM_AWBURST; assign cptra_ss_usb_dev1_mem_s_axi_if.awsize=S_AXI_USB_DEV1_MEM_AWSIZE; assign cptra_ss_usb_dev1_mem_s_axi_if.awlen=S_AXI_USB_DEV1_MEM_AWLEN; assign cptra_ss_usb_dev1_mem_s_axi_if.awuser=S_AXI_USB_DEV1_MEM_AWUSER; assign cptra_ss_usb_dev1_mem_s_axi_if.awid=S_AXI_USB_DEV1_MEM_AWID; assign cptra_ss_usb_dev1_mem_s_axi_if.awlock=S_AXI_USB_DEV1_MEM_AWLOCK; assign cptra_ss_usb_dev1_mem_s_axi_if.awvalid=S_AXI_USB_DEV1_MEM_AWVALID; assign S_AXI_USB_DEV1_MEM_AWREADY=cptra_ss_usb_dev1_mem_s_axi_if.awready;
+assign cptra_ss_usb_dev1_mem_s_axi_if.wdata=S_AXI_USB_DEV1_MEM_WDATA; assign cptra_ss_usb_dev1_mem_s_axi_if.wstrb=S_AXI_USB_DEV1_MEM_WSTRB; assign cptra_ss_usb_dev1_mem_s_axi_if.wvalid=S_AXI_USB_DEV1_MEM_WVALID; assign S_AXI_USB_DEV1_MEM_WREADY=cptra_ss_usb_dev1_mem_s_axi_if.wready; assign cptra_ss_usb_dev1_mem_s_axi_if.wlast=S_AXI_USB_DEV1_MEM_WLAST;
+assign S_AXI_USB_DEV1_MEM_BRESP=cptra_ss_usb_dev1_mem_s_axi_if.bresp; assign S_AXI_USB_DEV1_MEM_BID=cptra_ss_usb_dev1_mem_s_axi_if.bid; assign S_AXI_USB_DEV1_MEM_BVALID=cptra_ss_usb_dev1_mem_s_axi_if.bvalid; assign cptra_ss_usb_dev1_mem_s_axi_if.bready=S_AXI_USB_DEV1_MEM_BREADY;
+assign cptra_ss_usb_dev1_mem_s_axi_if.araddr={12'h000, S_AXI_USB_DEV1_MEM_ARADDR[19:0]}; assign cptra_ss_usb_dev1_mem_s_axi_if.arburst=S_AXI_USB_DEV1_MEM_ARBURST; assign cptra_ss_usb_dev1_mem_s_axi_if.arsize=S_AXI_USB_DEV1_MEM_ARSIZE; assign cptra_ss_usb_dev1_mem_s_axi_if.arlen=S_AXI_USB_DEV1_MEM_ARLEN; assign cptra_ss_usb_dev1_mem_s_axi_if.aruser=S_AXI_USB_DEV1_MEM_ARUSER; assign cptra_ss_usb_dev1_mem_s_axi_if.arid=S_AXI_USB_DEV1_MEM_ARID; assign cptra_ss_usb_dev1_mem_s_axi_if.arlock=S_AXI_USB_DEV1_MEM_ARLOCK; assign cptra_ss_usb_dev1_mem_s_axi_if.arvalid=S_AXI_USB_DEV1_MEM_ARVALID; assign S_AXI_USB_DEV1_MEM_ARREADY=cptra_ss_usb_dev1_mem_s_axi_if.arready;
+assign S_AXI_USB_DEV1_MEM_RDATA=cptra_ss_usb_dev1_mem_s_axi_if.rdata; assign S_AXI_USB_DEV1_MEM_RRESP=cptra_ss_usb_dev1_mem_s_axi_if.rresp; assign S_AXI_USB_DEV1_MEM_RID=cptra_ss_usb_dev1_mem_s_axi_if.rid; assign S_AXI_USB_DEV1_MEM_RLAST=cptra_ss_usb_dev1_mem_s_axi_if.rlast; assign S_AXI_USB_DEV1_MEM_RVALID=cptra_ss_usb_dev1_mem_s_axi_if.rvalid; assign cptra_ss_usb_dev1_mem_s_axi_if.rready=S_AXI_USB_DEV1_MEM_RREADY;
+
+// Unused AXI sidebands are deterministic for COMBO.
+assign cptra_ss_usb_combo_s_axi_if.awcache = '0;
+assign cptra_ss_usb_combo_s_axi_if.awprot = '0;
+assign cptra_ss_usb_combo_s_axi_if.awqos = '0;
+assign cptra_ss_usb_combo_s_axi_if.awregion = '0;
+assign cptra_ss_usb_combo_s_axi_if.wuser = '0;
+assign cptra_ss_usb_combo_s_axi_if.arcache = '0;
+assign cptra_ss_usb_combo_s_axi_if.arprot = '0;
+assign cptra_ss_usb_combo_s_axi_if.arqos = '0;
+assign cptra_ss_usb_combo_s_axi_if.arregion = '0;
+// Unused AXI sidebands are deterministic for DEV0_MEM.
+assign cptra_ss_usb_dev0_mem_s_axi_if.awcache = '0;
+assign cptra_ss_usb_dev0_mem_s_axi_if.awprot = '0;
+assign cptra_ss_usb_dev0_mem_s_axi_if.awqos = '0;
+assign cptra_ss_usb_dev0_mem_s_axi_if.awregion = '0;
+assign cptra_ss_usb_dev0_mem_s_axi_if.wuser = '0;
+assign cptra_ss_usb_dev0_mem_s_axi_if.arcache = '0;
+assign cptra_ss_usb_dev0_mem_s_axi_if.arprot = '0;
+assign cptra_ss_usb_dev0_mem_s_axi_if.arqos = '0;
+assign cptra_ss_usb_dev0_mem_s_axi_if.arregion = '0;
+// Unused AXI sidebands are deterministic for DEV1_CSR.
+assign cptra_ss_usb_dev1_csr_s_axi_if.awcache = '0;
+assign cptra_ss_usb_dev1_csr_s_axi_if.awprot = '0;
+assign cptra_ss_usb_dev1_csr_s_axi_if.awqos = '0;
+assign cptra_ss_usb_dev1_csr_s_axi_if.awregion = '0;
+assign cptra_ss_usb_dev1_csr_s_axi_if.wuser = '0;
+assign cptra_ss_usb_dev1_csr_s_axi_if.arcache = '0;
+assign cptra_ss_usb_dev1_csr_s_axi_if.arprot = '0;
+assign cptra_ss_usb_dev1_csr_s_axi_if.arqos = '0;
+assign cptra_ss_usb_dev1_csr_s_axi_if.arregion = '0;
+// Unused AXI sidebands are deterministic for DEV1_MEM.
+assign cptra_ss_usb_dev1_mem_s_axi_if.awcache = '0;
+assign cptra_ss_usb_dev1_mem_s_axi_if.awprot = '0;
+assign cptra_ss_usb_dev1_mem_s_axi_if.awqos = '0;
+assign cptra_ss_usb_dev1_mem_s_axi_if.awregion = '0;
+assign cptra_ss_usb_dev1_mem_s_axi_if.wuser = '0;
+assign cptra_ss_usb_dev1_mem_s_axi_if.arcache = '0;
+assign cptra_ss_usb_dev1_mem_s_axi_if.arprot = '0;
+assign cptra_ss_usb_dev1_mem_s_axi_if.arqos = '0;
+assign cptra_ss_usb_dev1_mem_s_axi_if.arregion = '0;
+
 // MCU ROM
 axi_mem_if #(
    .ADDR_WIDTH(32),
@@ -1271,6 +1658,89 @@ axi_mem_if #(
 );
 
 // Dual port memory for MCU ROM. A is to SS, B is backdoor
+`ifdef HTG940_FPGA
+
+// HTG940_SYMMETRIC_ROM_PORTS: mcu_rom
+logic [63:0] htg_mcu_rom_rdata;
+logic htg_mcu_rom_upper_q;
+
+always_ff @(posedge core_clk) begin
+    if (mcu_rom_backdoor_rst)
+        htg_mcu_rom_upper_q <= 1'b0;
+    else if (mcu_rom_backdoor_en && !(|mcu_rom_backdoor_we))
+        htg_mcu_rom_upper_q <= mcu_rom_backdoor_addr[0];
+end
+
+assign mcu_rom_backdoor_dout = htg_mcu_rom_upper_q
+    ? htg_mcu_rom_rdata[63:32]
+    : htg_mcu_rom_rdata[31:0];
+
+xpm_memory_tdpram #(
+    .ADDR_WIDTH_A(32),              // DECIMAL
+    .ADDR_WIDTH_B(32),              // DECIMAL
+    .AUTO_SLEEP_TIME(0),            // DECIMAL
+    .BYTE_WRITE_WIDTH_A(8),        // DECIMAL
+    .BYTE_WRITE_WIDTH_B(8),         // DECIMAL
+    .CASCADE_HEIGHT(0),             // DECIMAL
+    .CLOCKING_MODE("common_clock"), // String
+    .ECC_MODE("no_ecc"),            // String
+`ifdef HTG940_FPGA
+    .MEMORY_INIT_FILE("mcu_rom.mem"), // String
+`else
+    .MEMORY_INIT_FILE("none"),      // String
+`endif
+    .MEMORY_INIT_PARAM("0"),        // String
+    .MEMORY_OPTIMIZATION("false"),  // String
+    .MEMORY_PRIMITIVE("block"),      // String
+    .MEMORY_SIZE(128*1024*8),       // DECIMAL
+    .MESSAGE_CONTROL(0),            // DECIMAL
+    .READ_DATA_WIDTH_A(64),         // DECIMAL
+    .READ_DATA_WIDTH_B(64),         // DECIMAL
+    .READ_LATENCY_A(1),             // DECIMAL
+    .READ_LATENCY_B(1),             // DECIMAL
+    .READ_RESET_VALUE_A("0"),       // String
+    .READ_RESET_VALUE_B("0"),       // String
+    .RST_MODE_A("SYNC"),            // String
+    .RST_MODE_B("SYNC"),            // String
+    .SIM_ASSERT_CHK(0),             // DECIMAL; 0=disable simulation messages, 1=enable simulation messages
+    .USE_EMBEDDED_CONSTRAINT(0),    // DECIMAL
+    .USE_MEM_INIT(1),               // DECIMAL
+    .USE_MEM_INIT_MMI(1),           // DECIMAL
+    .WAKEUP_TIME("disable_sleep"),  // String
+    .WRITE_DATA_WIDTH_A(64),        // DECIMAL
+    .WRITE_DATA_WIDTH_B(64),        // DECIMAL
+    .WRITE_MODE_A("no_change"),     // String
+    .WRITE_MODE_B("no_change"),     // String
+    .WRITE_PROTECT(1)               // DECIMAL
+)
+mcu_rom (
+    .dbiterra(),
+    .dbiterrb(),
+    .douta(mcu_rom_mem_export_if.resp.rdata),
+    .doutb(htg_mcu_rom_rdata),
+    .sbiterra(),
+    .sbiterrb(),
+    .addra(mcu_rom_mem_export_if.req.addr),
+    .addrb((mcu_rom_backdoor_addr >> 1)),
+    .clka(core_clk),
+    .clkb(mcu_rom_backdoor_clk),
+    .dina(mcu_rom_mem_export_if.req.wdata),
+    .dinb({mcu_rom_backdoor_din, mcu_rom_backdoor_din}),
+    .ena(mcu_rom_mem_export_if.req.cs),
+    .enb(mcu_rom_backdoor_en),
+    .injectdbiterra(0),
+    .injectdbiterrb(0),
+    .injectsbiterra(0),
+    .injectsbiterrb(0),
+    .regcea(1),
+    .regceb(1),
+    .rsta(mcu_rom_backdoor_rst),
+    .rstb(mcu_rom_backdoor_rst),
+    .sleep(0),
+    .wea({8{mcu_rom_mem_export_if.req.we}}),
+    .web((mcu_rom_backdoor_addr[0] ? {mcu_rom_backdoor_we, 4'b0000} : {4'b0000, mcu_rom_backdoor_we}))
+);
+`else
 xpm_memory_tdpram #(
     .ADDR_WIDTH_A(32),              // DECIMAL
     .ADDR_WIDTH_B(32),              // DECIMAL
@@ -1280,7 +1750,11 @@ xpm_memory_tdpram #(
     .CASCADE_HEIGHT(0),             // DECIMAL
     .CLOCKING_MODE("common_clock"), // String
     .ECC_MODE("no_ecc"),            // String
+`ifdef HTG940_FPGA
+    .MEMORY_INIT_FILE("mcu_rom.mem"), // String
+`else
     .MEMORY_INIT_FILE("none"),      // String
+`endif
     .MEMORY_INIT_PARAM("0"),        // String
     .MEMORY_OPTIMIZATION("false"),  // String
     .MEMORY_PRIMITIVE("auto"),      // String
@@ -1332,6 +1806,7 @@ mcu_rom (
     .wea(mcu_rom_mem_export_if.req.we),
     .web(mcu_rom_backdoor_we)
 );
+`endif
 
     mci_mcu_sram_if #(
         .ADDR_WIDTH(19) // 512 KB just in case even though this might only need to be 17
@@ -1379,6 +1854,44 @@ mcu_rom (
         .rsta(rom_backdoor_rst),
         .sleep(0),
         .wea(cptra_ss_mci_mcu_sram_req_if.req.we)
+    );
+
+    // Upstream MCI exposes a separate 4 KiB, 32-bit + ECC ROM-patch SRAM.
+    mci_mcu_sram_if #(
+        .ADDR_WIDTH(10)
+    ) cptra_ss_mcu_rom_patch_sram_req_if (
+        .clk(core_clk),
+        .rst_b(axi_reset)
+    );
+    xpm_memory_spram #(
+        .ADDR_WIDTH_A(10),
+        .BYTE_WRITE_WIDTH_A(39),
+        .ECC_MODE("no_ecc"),
+        .MEMORY_INIT_FILE("none"),
+        .MEMORY_INIT_PARAM("0"),
+        .MEMORY_PRIMITIVE("block"),
+        .MEMORY_SIZE(1024*39),
+        .READ_DATA_WIDTH_A(39),
+        .READ_LATENCY_A(1),
+        .RST_MODE_A("SYNC"),
+        .USE_MEM_INIT(1),
+        .USE_MEM_INIT_MMI(0),
+        .WRITE_DATA_WIDTH_A(39),
+        .WRITE_MODE_A("no_change")
+    ) mcu_rom_patch_sram (
+        .dbiterra(),
+        .douta(cptra_ss_mcu_rom_patch_sram_req_if.resp.rdata),
+        .sbiterra(),
+        .addra(cptra_ss_mcu_rom_patch_sram_req_if.req.addr),
+        .clka(core_clk),
+        .dina(cptra_ss_mcu_rom_patch_sram_req_if.req.wdata),
+        .ena(cptra_ss_mcu_rom_patch_sram_req_if.req.cs),
+        .injectdbiterra(1'b0),
+        .injectsbiterra(1'b0),
+        .regcea(1'b1),
+        .rsta(rom_backdoor_rst),
+        .sleep(1'b0),
+        .wea(cptra_ss_mcu_rom_patch_sram_req_if.req.we)
     );
 
     mci_mcu_sram_if cptra_ss_mcu_mbox0_sram_req_if (
@@ -1877,101 +2390,157 @@ mcu_rom (
         .cptra_ss_mcu0_el2_mem_export
     );
 
-    // TODO: Cleanup I3C connection code https://github.com/chipsalliance/caliptra-mcu-sw/issues/369
     /*
-    Line Driver logic
+    Line Driver logic - Board built for line driver
     sel_od_pp == 1 indicates push-pull
     | sel_od_pp | phy2io | phy_data_io |    |   IN |   EN | UP |    |      wire      |
     |         0 |      0 |           z | -> |    x |    1 |  1 | -> | z              | // TODO: Use z or pull up 2k?
     |         0 |      1 |           0 | -> |    1 |    0 |  0 | -> | open drain low | // What? These look backwards
     |         1 |      0 |           0 | -> |    1 |    0 |  1 | -> | push pull low  |
     |         1 |      1 |           1 | -> |    0 |    0 |  1 | -> | push pull high |
-
-    Discrete logic
-    sel_od_pp == 1 indicates push-pull
-    | sel_od_pp | phy2io | phy_data_io |    | PUSH | PULL | UP |    |      wire      |
-    |         0 |      0 |           z | -> |    1 |    0 |  1 | -> | z              | // TODO: Use z or pull up 2k?
-    |         0 |      1 |           0 | -> |    1 |    1 |  0 | -> | open drain low |
-    |         1 |      0 |           0 | -> |    1 |    1 |  1 | -> | push pull low  |
-    |         1 |      1 |           1 | -> |    0 |    0 |  1 | -> | push pull high |
+    Line Driver Logic - Table from schematic
+    | IN | EN | UP  | DOWN | OUTPUT
+    | X  | H  | H   | L    | Z
+    | X  | H  | L   | L    | PULL-UP 2K
+    | H  | L  | L   | L    | OPEN-DRAIN LOW
+    | H  | L  | H   | L    | PUSH-PULL LOW
+    | L  | L  | H   | L    | PUSH-PULL HIGH
     */
+
+    // Signals to control which data paths are used
+    logic use_spare_i3c_core;
+    assign use_spare_i3c_core = hwif_out.interface_regs.spare_i3c_control_sts.use_spare_i3c_core.value;
+    logic use_ext_i3c_host;
+    assign use_ext_i3c_host = hwif_out.interface_regs.spare_i3c_control_sts.use_ext_i3c_host.value;
+
     // I3C Core within Subsystem
     (* syn_keep = "true", mark_debug = "true" *) logic i3c_core_sel_od_pp_o;
+    (* syn_keep = "true", mark_debug = "true" *) logic i3c_core_sda_oe;
     (* syn_keep = "true", mark_debug = "true" *) logic i3c_core_sda_o;
+    (* syn_keep = "true", mark_debug = "true" *) logic i3c_core_sda;
     (* syn_keep = "true", mark_debug = "true" *) logic i3c_core_scl;
     // Spare I3C Core in Wrapper
     (* syn_keep = "true", mark_debug = "true" *) logic spare_i3c_core_sel_od_pp_o;
+    (* syn_keep = "true", mark_debug = "true" *) logic spare_i3c_core_sda_oe;
     (* syn_keep = "true", mark_debug = "true" *) logic spare_i3c_core_sda_o;
+    (* syn_keep = "true", mark_debug = "true" *) logic spare_i3c_core_sda;
     (* syn_keep = "true", mark_debug = "true" *) logic spare_i3c_core_scl;
+
+    // External I3C host
+    logic EXT_SCL_synchronized;
+    logic EXT_SDA_synchronized;
+
     // For signals from the i3c-core to the SDA logic switch based on use_spare_i3c_core
     (* syn_keep = "true", mark_debug = "true" *) logic selected_i3c_core_sel_od_pp_o;
+    (* syn_keep = "true", mark_debug = "true" *) logic selected_i3c_core_sda_oe;
     (* syn_keep = "true", mark_debug = "true" *) logic selected_i3c_core_sda_o;
 
+    // Connect appropriate I3C device and host
     always_comb begin
-        selected_i3c_core_sel_od_pp_o = (hwif_out.interface_regs.spare_i3c_control_sts.use_spare_i3c_core.value) ? spare_i3c_core_sel_od_pp_o : i3c_core_sel_od_pp_o;
-        selected_i3c_core_sda_o =       (hwif_out.interface_regs.spare_i3c_control_sts.use_spare_i3c_core.value) ? spare_i3c_core_sda_o       : i3c_core_sda_o;
+        selected_i3c_core_sel_od_pp_o = (use_spare_i3c_core) ? spare_i3c_core_sel_od_pp_o : i3c_core_sel_od_pp_o;
+        selected_i3c_core_sda_oe =      (use_spare_i3c_core) ? spare_i3c_core_sda_oe      : i3c_core_sda_oe;
+        selected_i3c_core_sda_o =       (use_spare_i3c_core) ? spare_i3c_core_sda_o       : i3c_core_sda_o;
 
-        i3c_core_scl       = ~(hwif_out.interface_regs.spare_i3c_control_sts.use_spare_i3c_core.value) & SCL;
-        spare_i3c_core_scl =  (hwif_out.interface_regs.spare_i3c_control_sts.use_spare_i3c_core.value) & SCL;
+        i3c_core_scl       = ~(use_spare_i3c_core) & ((use_ext_i3c_host) ? EXT_SCL_synchronized : xilinx_scl);
+        spare_i3c_core_scl =  (use_spare_i3c_core) & ((use_ext_i3c_host) ? EXT_SCL_synchronized : xilinx_scl);
+        
+        i3c_core_sda       = ~(use_spare_i3c_core) & ((use_ext_i3c_host) ? EXT_SDA_synchronized : xilinx_sda);
+        spare_i3c_core_sda =  (use_spare_i3c_core) & ((use_ext_i3c_host) ? EXT_SDA_synchronized : xilinx_sda);
     end
 
+    // External I3C connections
+    always_comb begin
+        case ({ use_ext_i3c_host, selected_i3c_core_sda_oe, selected_i3c_core_sel_od_pp_o, selected_i3c_core_sda_o })
+        4'b1100: {EXT_SDA_IN, EXT_SDA_EN, EXT_SDA_UP} = 3'b100; // OD low
+        4'b1101: {EXT_SDA_IN, EXT_SDA_EN, EXT_SDA_UP} = 3'b010; // Pull-up 2K
+        4'b1110: {EXT_SDA_IN, EXT_SDA_EN, EXT_SDA_UP} = 3'b101; // Push-pull low
+        4'b1111: {EXT_SDA_IN, EXT_SDA_EN, EXT_SDA_UP} = 3'b001; // Push-pull high
+        default: {EXT_SDA_IN, EXT_SDA_EN, EXT_SDA_UP} = 3'b011; // No output enable. Z: x11
+        endcase
+    end
+
+    // Synchronize SCL
+    xpm_cdc_single #(
+        .DEST_SYNC_FF(4),   // DECIMAL; range: 2-10
+        .INIT_SYNC_FF(0),   // DECIMAL; 0=disable simulation init values, 1=enable simulation init values
+        .SIM_ASSERT_CHK(0), // DECIMAL; 0=disable simulation messages, 1=enable simulation messages
+        .SRC_INPUT_REG(0)   // DECIMAL; 0=do not register input, 1=register input
+    )
+    xpm_cdc_single_scl (
+    .dest_out(EXT_SCL_synchronized),
+    .dest_clk(i3c_clk),
+    .src_in(EXT_SCL)
+    );
+    
+    // Synchronize SDA
+    xpm_cdc_single #(
+        .DEST_SYNC_FF(4),   // DECIMAL; range: 2-10
+        .INIT_SYNC_FF(0),   // DECIMAL; 0=disable simulation init values, 1=enable simulation init values
+        .SIM_ASSERT_CHK(0), // DECIMAL; 0=disable simulation messages, 1=enable simulation messages
+        .SRC_INPUT_REG(0)   // DECIMAL; 0=do not register input, 1=register input
+    )
+    xpm_cdc_single_sda (
+    .dest_out(EXT_SDA_synchronized),
+    .dest_clk(i3c_clk),
+    .src_in(EXT_SDA)
+    );
+
+    // Xilinx I3C connections
     always_comb begin
         // Depends on Xilinx I3C only
-        case ({~axi_i3c_scl_t, axi_i3c_scl_o})
-        2'b00:   SCL = 1'b1; //  AXI_I3C | output disable, data 0
-        2'b01:   SCL = 1'b1; //  AXI_I3C | output disable, data 1
-        2'b10:   SCL = 1'b0; //  AXI_I3C | output enable,  data 0
-        2'b11:   SCL = 1'b1; //  AXI_I3C | output enable,  data 1
-
-        default: SCL = 1'b1;
+        case ({~xilinx_scl_t, xilinx_scl_o})
+        2'b00:   xilinx_scl = 1'b1; // Xilinx I3C | output disable, data 0
+        2'b01:   xilinx_scl = 1'b1; // Xilinx I3C | output disable, data 1
+        2'b10:   xilinx_scl = 1'b0; // Xilinx I3C | output enable,  data 0
+        2'b11:   xilinx_scl = 1'b1; // Xilinx I3C | output enable,  data 1
+        default: xilinx_scl = 1'b1;
         endcase
     end
 
     always_comb begin
-        //     i3c-core                                              | AXI I3C
-        case ({selected_i3c_core_sel_od_pp_o, selected_i3c_core_sda_o, axi_i3c_sda_pullup_en, ~axi_i3c_sda_t, axi_i3c_sda_o
-        })
+        //                     | i3c-core                                              | XILINX I3C
+        case ({use_ext_i3c_host, selected_i3c_core_sel_od_pp_o, selected_i3c_core_sda_o, xilinx_sda_pullup_en, ~xilinx_sda_t, xilinx_sda_o})
         // Open drain, i3c_core pulls data low.
-        5'b00000:   SDA = 1'b0; // I3C core Open Drain - data 0, pull low | AXI_I3C | pullup 0, output disable, data 0 // Conflict between OD status
-        5'b00001:   SDA = 1'b0; // I3C core Open Drain - data 0, pull low | AXI_I3C | pullup 0, output disable, data 1 // Conflict between OD status
-        5'b00010:   SDA = 1'b0; // I3C core Open Drain - data 0, pull low | AXI_I3C | pullup 0, output enable,  data 0 // Conflict between OD status
-        5'b00011:   SDA = 1'b1; // I3C core Open Drain - data 0, pull low | AXI_I3C | pullup 0, output enable,  data 1 // Conflict between OD status
-        5'b00100:   SDA = 1'b0; // I3C core Open Drain - data 0, pull low | AXI_I3C | pullup 1, output disable, data 0
-        5'b00101:   SDA = 1'b0; // I3C core Open Drain - data 0, pull low | AXI_I3C | pullup 1, output disable, data 1
-        5'b00110:   SDA = 1'b0; // I3C core Open Drain - data 0, pull low | AXI_I3C | pullup 1, output enable,  data 0
-        5'b00111:   SDA = 1'b1; // I3C core Open Drain - data 0, pull low | AXI_I3C | pullup 1, output enable,  data 1
+        6'b000000:   xilinx_sda = 1'b0; // I3C core Open Drain - data 0, pull low | XILINX I3C | pullup 0, output disable, data 0 // Conflict between OD status
+        6'b000001:   xilinx_sda = 1'b0; // I3C core Open Drain - data 0, pull low | XILINX I3C | pullup 0, output disable, data 1 // Conflict between OD status
+        6'b000010:   xilinx_sda = 1'b0; // I3C core Open Drain - data 0, pull low | XILINX I3C | pullup 0, output enable,  data 0 // Conflict between OD status
+        6'b000011:   xilinx_sda = 1'b1; // I3C core Open Drain - data 0, pull low | XILINX I3C | pullup 0, output enable,  data 1 // Conflict between OD status
+        6'b000100:   xilinx_sda = 1'b0; // I3C core Open Drain - data 0, pull low | XILINX I3C | pullup 1, output disable, data 0
+        6'b000101:   xilinx_sda = 1'b0; // I3C core Open Drain - data 0, pull low | XILINX I3C | pullup 1, output disable, data 1
+        6'b000110:   xilinx_sda = 1'b0; // I3C core Open Drain - data 0, pull low | XILINX I3C | pullup 1, output enable,  data 0
+        6'b000111:   xilinx_sda = 1'b1; // I3C core Open Drain - data 0, pull low | XILINX I3C | pullup 1, output enable,  data 1
 
         // Open drain, i3c_core leaves data high. High unless AXI I3C pulls low
-        5'b01000:   SDA = 1'b1; // I3C core Open Drain - data 1, pull up | AXI_I3C | pullup 0, output disable, data 0
-        5'b01001:   SDA = 1'b1; // I3C core Open Drain - data 1, pull up | AXI_I3C | pullup 0, output disable, data 1
-        5'b01010:   SDA = 1'b0; // I3C core Open Drain - data 1, pull up | AXI_I3C | pullup 0, output enable,  data 0 // Conflict between OD status. AXI I3C trying to drive PP
-        5'b01011:   SDA = 1'b1; // I3C core Open Drain - data 1, pull up | AXI_I3C | pullup 0, output enable,  data 1 // Conflict between OD status. AXI I3C trying to drive PP
-        5'b01100:   SDA = 1'b1; // I3C core Open Drain - data 1, pull up | AXI_I3C | pullup 1, output disable, data 0 // AXI I3C not driving
-        5'b01101:   SDA = 1'b1; // I3C core Open Drain - data 1, pull up | AXI_I3C | pullup 1, output disable, data 1 // AXI I3C not driving
-        5'b01110:   SDA = 1'b0; // I3C core Open Drain - data 1, pull up | AXI_I3C | pullup 1, output enable,  data 0 // AXI I3C pulling low
-        5'b01111:   SDA = 1'b1; // I3C core Open Drain - data 1, pull up | AXI_I3C | pullup 1, output enable,  data 1 // Both pushing the same high value
+        6'b001000:   xilinx_sda = 1'b1; // I3C core Open Drain - data 1, pull up  | XILINX I3C | pullup 0, output disable, data 0
+        6'b001001:   xilinx_sda = 1'b1; // I3C core Open Drain - data 1, pull up  | XILINX I3C | pullup 0, output disable, data 1
+        6'b001010:   xilinx_sda = 1'b0; // I3C core Open Drain - data 1, pull up  | XILINX I3C | pullup 0, output enable,  data 0 // Conflict between OD status. AXI I3C trying to drive PP
+        6'b001011:   xilinx_sda = 1'b1; // I3C core Open Drain - data 1, pull up  | XILINX I3C | pullup 0, output enable,  data 1 // Conflict between OD status. AXI I3C trying to drive PP
+        6'b001100:   xilinx_sda = 1'b1; // I3C core Open Drain - data 1, pull up  | XILINX I3C | pullup 1, output disable, data 0 // AXI I3C not driving
+        6'b001101:   xilinx_sda = 1'b1; // I3C core Open Drain - data 1, pull up  | XILINX I3C | pullup 1, output disable, data 1 // AXI I3C not driving
+        6'b001110:   xilinx_sda = 1'b0; // I3C core Open Drain - data 1, pull up  | XILINX I3C | pullup 1, output enable,  data 0 // AXI I3C pulling low
+        6'b001111:   xilinx_sda = 1'b1; // I3C core Open Drain - data 1, pull up  | XILINX I3C | pullup 1, output enable,  data 1 // Both pushing the same high value
 
         // I3C core Push Pull - output low
-        5'b10000:   SDA = 1'b0; // I3C core Push Pull - data 0 | AXI_I3C | pullup 0, output disable, data 0 // AXI I3C not driving
-        5'b10001:   SDA = 1'b0; // I3C core Push Pull - data 0 | AXI_I3C | pullup 0, output disable, data 1 // AXI I3C not driving
-        5'b10010:   SDA = 1'b0; // I3C core Push Pull - data 0 | AXI_I3C | pullup 0, output enable,  data 0 // Both driving the same
-        5'b10011:   SDA = 1'b1; // I3C core Push Pull - data 0 | AXI_I3C | pullup 0, output enable,  data 1 // Conflict! Driving different values!!! This should never happen according to I3C spec
-        5'b10100:   SDA = 1'b0; // I3C core Push Pull - data 0 | AXI_I3C | pullup 1, output disable, data 0 // Conflict between OD status.
-        5'b10101:   SDA = 1'b0; // I3C core Push Pull - data 0 | AXI_I3C | pullup 1, output disable, data 1 // Conflict between OD status.
-        5'b10110:   SDA = 1'b0; // I3C core Push Pull - data 0 | AXI_I3C | pullup 1, output enable,  data 0 // Conflict between OD status.
-        5'b10111:   SDA = 1'b1; // I3C core Push Pull - data 0 | AXI_I3C | pullup 1, output enable,  data 1 // Conflict between OD status.
-
+        6'b010000:   xilinx_sda = 1'b0; // I3C core Push Pull - data 0            | XILINX I3C | pullup 0, output disable, data 0 // AXI I3C not driving
+        6'b010001:   xilinx_sda = 1'b0; // I3C core Push Pull - data 0            | XILINX I3C | pullup 0, output disable, data 1 // AXI I3C not driving
+        6'b010010:   xilinx_sda = 1'b0; // I3C core Push Pull - data 0            | XILINX I3C | pullup 0, output enable,  data 0 // Both driving the same
+        6'b010011:   xilinx_sda = 1'b1; // I3C core Push Pull - data 0            | XILINX I3C | pullup 0, output enable,  data 1 // Conflict! Driving different values!!! This should never happen according to I3C spec
+        6'b010100:   xilinx_sda = 1'b0; // I3C core Push Pull - data 0            | XILINX I3C | pullup 1, output disable, data 0 // Conflict between OD status.
+        6'b010101:   xilinx_sda = 1'b0; // I3C core Push Pull - data 0            | XILINX I3C | pullup 1, output disable, data 1 // Conflict between OD status.
+        6'b010110:   xilinx_sda = 1'b0; // I3C core Push Pull - data 0            | XILINX I3C | pullup 1, output enable,  data 0 // Conflict between OD status.
+        6'b010111:   xilinx_sda = 1'b1; // I3C core Push Pull - data 0            | XILINX I3C | pullup 1, output enable,  data 1 // Conflict between OD status.
 
         // I3C core Push Pull - output high
-        5'b11000:   SDA = 1'b1; // I3C core Push Pull - data 1 | AXI_I3C | pullup 0, output disable, data 0 // AXI I3C not driving
-        5'b11001:   SDA = 1'b1; // I3C core Push Pull - data 1 | AXI_I3C | pullup 0, output disable, data 1 // AXI I3C not driving
-        5'b11010:   SDA = 1'b0; // I3C core Push Pull - data 1 | AXI_I3C | pullup 0, output enable,  data 0 // Conflict! Driving different values!!! This should never happen according to I3C spec
-        5'b11011:   SDA = 1'b1; // I3C core Push Pull - data 1 | AXI_I3C | pullup 0, output enable,  data 1 // Both driving the same
-        5'b11100:   SDA = 1'b1; // I3C core Push Pull - data 1 | AXI_I3C | pullup 1, output disable, data 0 // Conflict between OD status.
-        5'b11101:   SDA = 1'b1; // I3C core Push Pull - data 1 | AXI_I3C | pullup 1, output disable, data 1 // Conflict between OD status.
-        5'b11110:   SDA = 1'b0; // I3C core Push Pull - data 1 | AXI_I3C | pullup 1, output enable,  data 0 // Conflict between OD status.
-        5'b11111:   SDA = 1'b1; // I3C core Push Pull - data 1 | AXI_I3C | pullup 1, output enable,  data 1 // Conflict between OD status.
-        default: SDA = 1'b1;
+        6'b011000:   xilinx_sda = 1'b1; // I3C core Push Pull - data 1            | XILINX I3C | pullup 0, output disable, data 0 // AXI I3C not driving
+        6'b011001:   xilinx_sda = 1'b1; // I3C core Push Pull - data 1            | XILINX I3C | pullup 0, output disable, data 1 // AXI I3C not driving
+        6'b011010:   xilinx_sda = 1'b0; // I3C core Push Pull - data 1            | XILINX I3C | pullup 0, output enable,  data 0 // Conflict! Driving different values!!! This should never happen according to I3C spec
+        6'b011011:   xilinx_sda = 1'b1; // I3C core Push Pull - data 1            | XILINX I3C | pullup 0, output enable,  data 1 // Both driving the same
+        6'b011100:   xilinx_sda = 1'b1; // I3C core Push Pull - data 1            | XILINX I3C | pullup 1, output disable, data 0 // Conflict between OD status.
+        6'b011101:   xilinx_sda = 1'b1; // I3C core Push Pull - data 1            | XILINX I3C | pullup 1, output disable, data 1 // Conflict between OD status.
+        6'b011110:   xilinx_sda = 1'b0; // I3C core Push Pull - data 1            | XILINX I3C | pullup 1, output enable,  data 0 // Conflict between OD status.
+        6'b011111:   xilinx_sda = 1'b1; // I3C core Push Pull - data 1            | XILINX I3C | pullup 1, output enable,  data 1 // Conflict between OD status.
+
+        default:    xilinx_sda = 1'b1;
         endcase
     end
 
@@ -1991,94 +2560,157 @@ mcu_rom (
          hwif_out.secondary_flash_ctrl_regs.FL_INTERRUPT_ENABLE.EVENT.value}
     );
 
-    // Spare I3C core
+      // Spare I3C core
     logic spare_i3c_irq_o;
-    assign hwif_in.interface_regs.spare_i3c_control_sts.irq_o.next = spare_i3c_irq_o;
+    assign hwif_in.interface_regs.spare_i3c_control_sts.irq_o.next =
+        spare_i3c_irq_o;
 
-    logic [31:0] priv_ids [4];
-    assign priv_ids[0] = 32'd0;
-    assign priv_ids[1] = 32'd0;
-    assign priv_ids[2] = 32'd0;
-    assign priv_ids[3] = 32'd0;
+    // Preserve the complete ID width presented by the FPGA AXI fabric.
+    localparam int SpareI3cIdWidth = $bits(S_AXI_I3C_SPARE_AWID);
+
+    axi_if #(
+        .AW(32),
+        .DW(32),
+        .IW(SpareI3cIdWidth),
+        .UW(32)
+    ) spare_i3c_axi_if (
+        .clk(i3c_clk),
+        .rst_n(axi_reset)
+    );
+
+    // Read address channel
+    assign spare_i3c_axi_if.arvalid  = S_AXI_I3C_SPARE_ARVALID;
+    assign spare_i3c_axi_if.arid     = S_AXI_I3C_SPARE_ARID;
+    assign spare_i3c_axi_if.araddr   = S_AXI_I3C_SPARE_ARADDR;
+    assign spare_i3c_axi_if.arsize   = S_AXI_I3C_SPARE_ARSIZE;
+    assign spare_i3c_axi_if.aruser   = S_AXI_I3C_SPARE_ARUSER;
+    assign spare_i3c_axi_if.arlen    = S_AXI_I3C_SPARE_ARLEN;
+    assign spare_i3c_axi_if.arburst  = S_AXI_I3C_SPARE_ARBURST;
+    assign spare_i3c_axi_if.arlock   = S_AXI_I3C_SPARE_ARLOCK;
+    assign spare_i3c_axi_if.arcache  = '0;
+    assign spare_i3c_axi_if.arprot   = '0;
+    assign spare_i3c_axi_if.arqos    = '0;
+    assign spare_i3c_axi_if.arregion = '0;
+    assign S_AXI_I3C_SPARE_ARREADY  = spare_i3c_axi_if.arready;
+
+    // Read response channel
+    assign S_AXI_I3C_SPARE_RVALID = spare_i3c_axi_if.rvalid;
+    assign S_AXI_I3C_SPARE_RID    = spare_i3c_axi_if.rid;
+    assign S_AXI_I3C_SPARE_RDATA  = spare_i3c_axi_if.rdata;
+    assign S_AXI_I3C_SPARE_RRESP  = spare_i3c_axi_if.rresp;
+    assign S_AXI_I3C_SPARE_RLAST  = spare_i3c_axi_if.rlast;
+    assign spare_i3c_axi_if.rready = S_AXI_I3C_SPARE_RREADY;
+
+    // Write address channel
+    assign spare_i3c_axi_if.awvalid  = S_AXI_I3C_SPARE_AWVALID;
+    assign spare_i3c_axi_if.awid     = S_AXI_I3C_SPARE_AWID;
+    assign spare_i3c_axi_if.awaddr   = S_AXI_I3C_SPARE_AWADDR;
+    assign spare_i3c_axi_if.awsize   = S_AXI_I3C_SPARE_AWSIZE;
+    assign spare_i3c_axi_if.awuser   = S_AXI_I3C_SPARE_AWUSER;
+    assign spare_i3c_axi_if.awlen    = S_AXI_I3C_SPARE_AWLEN;
+    assign spare_i3c_axi_if.awburst  = S_AXI_I3C_SPARE_AWBURST;
+    assign spare_i3c_axi_if.awlock   = S_AXI_I3C_SPARE_AWLOCK;
+    assign spare_i3c_axi_if.awcache  = '0;
+    assign spare_i3c_axi_if.awprot   = '0;
+    assign spare_i3c_axi_if.awqos    = '0;
+    assign spare_i3c_axi_if.awregion = '0;
+    assign S_AXI_I3C_SPARE_AWREADY  = spare_i3c_axi_if.awready;
+
+    // Write data channel
+    assign spare_i3c_axi_if.wvalid = S_AXI_I3C_SPARE_WVALID;
+    assign spare_i3c_axi_if.wdata  = S_AXI_I3C_SPARE_WDATA;
+    assign spare_i3c_axi_if.wstrb  = S_AXI_I3C_SPARE_WSTRB;
+    assign spare_i3c_axi_if.wlast  = S_AXI_I3C_SPARE_WLAST;
+    assign spare_i3c_axi_if.wuser  = '0;
+    assign S_AXI_I3C_SPARE_WREADY = spare_i3c_axi_if.wready;
+
+    // Write response channel
+    assign S_AXI_I3C_SPARE_BVALID = spare_i3c_axi_if.bvalid;
+    assign S_AXI_I3C_SPARE_BRESP  = spare_i3c_axi_if.bresp;
+    assign S_AXI_I3C_SPARE_BID    = spare_i3c_axi_if.bid;
+    assign spare_i3c_axi_if.bready = S_AXI_I3C_SPARE_BREADY;
+
+    // The existing external interface does not expose RUSER/BUSER.
+    // Leave those response fields unconsumed.
 
     i3c_wrapper #(
+        .UseAxi(1'b1),
         .AxiDataWidth(32),
         .AxiAddrWidth(32),
         .AxiUserWidth(32),
-        .AxiIdWidth  (8)
+        .AxiIdWidth(SpareI3cIdWidth),
+        .EnableIdFiltering(1'b1),
+        .NumPrivIds(4)
     ) i3c (
-        .clk_i                          (i3c_clk),
-        .rst_ni                         (axi_reset),
-    
-        // Read Address Channel
-        .arvalid_i   (S_AXI_I3C_SPARE_ARVALID),
-        .arready_o   (S_AXI_I3C_SPARE_ARREADY),
-        .arid_i      (S_AXI_I3C_SPARE_ARID),
-        .araddr_i    (S_AXI_I3C_SPARE_ARADDR),
-        .arsize_i    (S_AXI_I3C_SPARE_ARSIZE),
-        .aruser_i    (S_AXI_I3C_SPARE_ARUSER),
-        .arlen_i     (S_AXI_I3C_SPARE_ARLEN),
-        .arburst_i   (S_AXI_I3C_SPARE_ARBURST),
-        .arlock_i    (S_AXI_I3C_SPARE_ARLOCK),
+        .clk_i(i3c_clk),
+        .rst_ni(axi_reset),
 
-        // Read Data Channel
-        .rvalid_o    (S_AXI_I3C_SPARE_RVALID),
-        .rready_i    (S_AXI_I3C_SPARE_RREADY),
-        .rid_o       (S_AXI_I3C_SPARE_RID),
-        .rdata_o     (S_AXI_I3C_SPARE_RDATA),
-        .rresp_o     (S_AXI_I3C_SPARE_RRESP),
-        .rlast_o     (S_AXI_I3C_SPARE_RLAST),
+        .haddr_i('0),
+        .hburst_i('0),
+        .hprot_i('0),
+        .hsize_i('0),
+        .htrans_i(2'b00),
+        .hwdata_i('0),
+        .hwstrb_i('0),
+        .hwrite_i(1'b0),
+        .hrdata_o(),
+        .hreadyout_o(),
+        .hresp_o(),
+        .hsel_i(1'b0),
+        .hready_i(1'b1),
 
-        // Write Address Channel
-        .awvalid_i   (S_AXI_I3C_SPARE_AWVALID),
-        .awready_o   (S_AXI_I3C_SPARE_AWREADY),
-        .awid_i      (S_AXI_I3C_SPARE_AWID),
-        .awaddr_i    (S_AXI_I3C_SPARE_AWADDR),
-        .awsize_i    (S_AXI_I3C_SPARE_AWSIZE),
-        .awuser_i    (S_AXI_I3C_SPARE_AWUSER),
-        .awlen_i     (S_AXI_I3C_SPARE_AWLEN),
-        .awburst_i   (S_AXI_I3C_SPARE_AWBURST),
-        .awlock_i    (S_AXI_I3C_SPARE_AWLOCK),
+        .s_axi_w_if(spare_i3c_axi_if),
+        .s_axi_r_if(spare_i3c_axi_if),
 
-        // Write Data Channel
-        .wvalid_i    (S_AXI_I3C_SPARE_WVALID),
-        .wuser_i     (/* ??? see note below */),
-        .wready_o    (S_AXI_I3C_SPARE_WREADY),
-        .wdata_i     (S_AXI_I3C_SPARE_WDATA),
-        .wstrb_i     (S_AXI_I3C_SPARE_WSTRB),
-        .wlast_i     (S_AXI_I3C_SPARE_WLAST),
+        .scl_i(spare_i3c_core_scl),
+        .sda_i(spare_i3c_core_sda),
+        .scl_o(),
+        .sda_o(spare_i3c_core_sda_o),
+        .scl_oe(),
+        .sda_oe(spare_i3c_core_sda_oe),
+        .sel_od_pp_o(spare_i3c_core_sel_od_pp_o),
 
-        // Write Response Channel
-        .bvalid_o    (S_AXI_I3C_SPARE_BVALID),
-        .bready_i    (S_AXI_I3C_SPARE_BREADY),
-        .bresp_o     (S_AXI_I3C_SPARE_BRESP),
-        .bid_o       (S_AXI_I3C_SPARE_BID),
-        .buser_o     (/* ??? see note below */),
-    
-        // I3C Signals
-        .scl_i                          (spare_i3c_core_scl),
-        .sda_i                          (SDA),
-        .scl_o                          (),
-        .sda_o                          (spare_i3c_core_sda_o),
-        .scl_oe                         (),
-        .sda_oe                         (),
-    
-        // Additional signals
-        .sel_od_pp_o                    (spare_i3c_core_sel_od_pp_o),
+        .recovery_payload_available_o(
+            hwif_in.interface_regs.spare_i3c_control_sts.recovery_payload_available_o.next),
+        .recovery_image_activated_o(
+            hwif_in.interface_regs.spare_i3c_control_sts.recovery_image_activated_o.next),
 
-        .recovery_payload_available_o   (hwif_in.interface_regs.spare_i3c_control_sts.recovery_payload_available_o.next),
-        .recovery_image_activated_o     (hwif_in.interface_regs.spare_i3c_control_sts.recovery_image_activated_o.next),
-        .peripheral_reset_o             (),
-        .peripheral_reset_done_i        (1'b1),
-        .escalated_reset_o              (),
-
-        // Interrupts
-        .irq_o                          (spare_i3c_irq_o),
-
-        // id filtering
-        .disable_id_filtering_i         (1'b1),
-        .priv_ids_i                     (priv_ids)    
+        .peripheral_reset_o(),
+        .peripheral_reset_done_i(1'b1),
+        .escalated_reset_o(),
+        .irq_o(spare_i3c_irq_o),
+        .disable_id_filtering_i(1'b1),
+        .priv_ids_i('{default: '0})
     );
+
+
+// New caliptra_ss_top carries only AXI interface modports for MCU LSU/IFU/SB; keep legacy BD pins legal.
+assign M_AXI_MCU_LSU_AWCACHE=4'h0; assign M_AXI_MCU_LSU_ARCACHE=4'h0; assign M_AXI_MCU_LSU_AWPROT=3'h0; assign M_AXI_MCU_LSU_ARPROT=3'h0; assign M_AXI_MCU_LSU_AWREGION=4'h0; assign M_AXI_MCU_LSU_ARREGION=4'h0; assign M_AXI_MCU_LSU_AWQOS=4'h0; assign M_AXI_MCU_LSU_ARQOS=4'h0;
+assign M_AXI_MCU_IFU_AWCACHE=4'h0; assign M_AXI_MCU_IFU_ARCACHE=4'h0; assign M_AXI_MCU_IFU_AWPROT=3'h0; assign M_AXI_MCU_IFU_ARPROT=3'h0; assign M_AXI_MCU_IFU_AWREGION=4'h0; assign M_AXI_MCU_IFU_ARREGION=4'h0; assign M_AXI_MCU_IFU_AWQOS=4'h0; assign M_AXI_MCU_IFU_ARQOS=4'h0;
+assign M_AXI_MCU_SB_AWCACHE=4'h0; assign M_AXI_MCU_SB_ARCACHE=4'h0; assign M_AXI_MCU_SB_AWPROT=3'h0; assign M_AXI_MCU_SB_ARPROT=3'h0; assign M_AXI_MCU_SB_AWREGION=4'h0; assign M_AXI_MCU_SB_ARREGION=4'h0; assign M_AXI_MCU_SB_AWQOS=4'h0; assign M_AXI_MCU_SB_ARQOS=4'h0;
+
+// USB SRAM banks: 8192 x 64 bits = 64 KiB per device.
+localparam int HTG_USB_RAM_AW = 13;
+logic usb_recovery_payload_available;
+logic usb_recovery_image_activated;
+logic [63:0] usb_dev0_mem_q, usb_dev0_mem_d, usb_dev0_mem_bsel;
+logic usb_dev0_mem_cs, usb_dev0_mem_web;
+logic [HTG_USB_RAM_AW-1:0] usb_dev0_mem_a;
+usb_bram_64x512 #(.ADDR_WIDTH(HTG_USB_RAM_AW)) u_usb_dev0_bram (
+    .usb_clk(core_clk), .usb_cs(usb_dev0_mem_cs),
+    .usb_addr(usb_dev0_mem_a), .usb_we_n(usb_dev0_mem_web),
+    .usb_bsel(usb_dev0_mem_bsel), .usb_wdata(usb_dev0_mem_d),
+    .usb_rdata(usb_dev0_mem_q)
+);
+logic [63:0] usb_dev1_mem_q, usb_dev1_mem_d, usb_dev1_mem_bsel;
+logic usb_dev1_mem_cs, usb_dev1_mem_web;
+logic [HTG_USB_RAM_AW-1:0] usb_dev1_mem_a;
+usb_bram_64x512 #(.ADDR_WIDTH(HTG_USB_RAM_AW)) u_usb_dev1_bram (
+    .usb_clk(core_clk), .usb_cs(usb_dev1_mem_cs),
+    .usb_addr(usb_dev1_mem_a), .usb_we_n(usb_dev1_mem_web),
+    .usb_bsel(usb_dev1_mem_bsel), .usb_wdata(usb_dev1_mem_d),
+    .usb_rdata(usb_dev1_mem_q)
+);
 
 // Looping back resets
 logic cptra_rst_b;
@@ -2092,21 +2724,69 @@ logic cptra_ss_mcu_halt_ack;
 // Looping back I3C signals
 logic i3c_recovery_payload_available;
 logic i3c_recovery_image_activated;
+logic ss_ocp_lock_in_progress;
+// OCP Lock status
+logic ocp_lock_rdy;
+always_ff @(posedge core_clk or negedge hwif_out.interface_regs.control.cptra_ss_rst_b.value) begin
+    if (!hwif_out.interface_regs.control.cptra_ss_rst_b.value) begin
+        ocp_lock_rdy <= 1'b0;
+    end else if (ss_ocp_lock_in_progress) begin
+        ocp_lock_rdy <= 1'b1;
+    end
+end
+assign hwif_in.interface_regs.ocp_lock_control_reg.rdy.next = ocp_lock_rdy;
+
+
+//logic usb_vbuscomp_on;
+//logic usb_chrgvbus;
+//logic usb_dischrgvbus;
+
+
+// USB ULPI signals
+logic [7:0] usb_ulpi_rxdata;
+logic [7:0] usb_ulpi_txdata;
+logic       usb_ulpi_txenable;
+
+// Explicit pad primitives preserve tristate across out-of-context IP synthesis.
+for (genvar ulpi_bit = 0; ulpi_bit < 8; ulpi_bit++) begin : g_usb_ulpi_iobuf
+    IOBUF u_data (
+        .IO(USB_ULPI_DATA[ulpi_bit]),
+        .I(usb_ulpi_txdata[ulpi_bit]),
+        .O(usb_ulpi_rxdata[ulpi_bit]),
+        .T(~usb_ulpi_txenable)
+    );
+end
 
 // TODO: Unconnected signals issue: https://github.com/chipsalliance/caliptra-mcu-sw/issues/370
+
 caliptra_ss_top #(
+    .USB_C_HUB_FIFO_SIZE(196),
+    .USB_C_DEV0_RAM_ADDRWIDTH(HTG_USB_RAM_AW),
+    .USB_C_DEV1_RAM_ADDRWIDTH(HTG_USB_RAM_AW),
     .MCU_MBOX0_SIZE_KB(16),
-    .MCU_MBOX1_SIZE_KB(16)
+    .MCU_MBOX1_SIZE_KB(16),
+    .MCU_ROM_PATCH_SRAM_SIZE_KB(4)
 ) caliptra_ss_top_0 (
+    .cptra_ss_mcu_rom_patch_sram_req_if(cptra_ss_mcu_rom_patch_sram_req_if),
+
 
     .cptra_ss_clk_i(core_clk),
     .cptra_i3c_clk_i(i3c_clk),
     .cptra_ss_rdc_clk_cg_o(), // TODO: Should this be connected?
     .cptra_ss_mcu_clk_cg_o(), // TODO: Should this be connected?
+`ifdef HTG940_FPGA
+    // HTG-940 has no Versal PS to program the wrapper registers before boot.
+    // Power-good follows the board reset and SS reset is released by the local
+    // reset sequencer above.
+    .cptra_ss_pwrgood_i(S_AXI_WRAPPER_ARESETN),
+    .cptra_ss_rst_b_i(axi_reset),
+`else
     .cptra_ss_pwrgood_i(hwif_out.interface_regs.control.cptra_pwrgood.value),
     .cptra_ss_rst_b_i(hwif_out.interface_regs.control.cptra_ss_rst_b.value),
+`endif
     .cptra_ss_mci_cptra_rst_b_i(cptra_rst_b),
     .cptra_ss_mci_cptra_rst_b_o(cptra_rst_b),
+    .cptra_ss_rst_b_o(),
 
     .cptra_ss_mcu_rst_b_o(cptra_ss_mcu_rst_b),
     .cptra_ss_mcu_rst_b_i(cptra_ss_mcu_rst_b),
@@ -2136,40 +2816,26 @@ caliptra_ss_top #(
     // LSU
     .cptra_ss_mcu_lsu_m_axi_if_w_mgr(cptra_ss_mcu_lsu_m_axi_if.w_mgr),
     .cptra_ss_mcu_lsu_m_axi_if_r_mgr(cptra_ss_mcu_lsu_m_axi_if.r_mgr),
-    .cptra_ss_mcu_lsu_m_axi_if_awcache(M_AXI_MCU_LSU_AWCACHE),
-    .cptra_ss_mcu_lsu_m_axi_if_arcache(M_AXI_MCU_LSU_ARCACHE),
-    .cptra_ss_mcu_lsu_m_axi_if_awprot(M_AXI_MCU_LSU_AWPROT),
-    .cptra_ss_mcu_lsu_m_axi_if_arprot(M_AXI_MCU_LSU_ARPROT),
-    .cptra_ss_mcu_lsu_m_axi_if_awregion(M_AXI_MCU_LSU_AWREGION),
-    .cptra_ss_mcu_lsu_m_axi_if_arregion(M_AXI_MCU_LSU_ARREGION),
-    .cptra_ss_mcu_lsu_m_axi_if_awqos(M_AXI_MCU_LSU_AWQOS),
-    .cptra_ss_mcu_lsu_m_axi_if_arqos(M_AXI_MCU_LSU_ARQOS),
     // IFU
     .cptra_ss_mcu_ifu_m_axi_if_w_mgr(cptra_ss_mcu_ifu_m_axi_if.w_mgr),
     .cptra_ss_mcu_ifu_m_axi_if_r_mgr(cptra_ss_mcu_ifu_m_axi_if.r_mgr),
-    .cptra_ss_mcu_ifu_m_axi_if_awcache(M_AXI_MCU_IFU_AWCACHE),
-    .cptra_ss_mcu_ifu_m_axi_if_arcache(M_AXI_MCU_IFU_ARCACHE),
-    .cptra_ss_mcu_ifu_m_axi_if_awprot(M_AXI_MCU_IFU_AWPROT),
-    .cptra_ss_mcu_ifu_m_axi_if_arprot(M_AXI_MCU_IFU_ARPROT),
-    .cptra_ss_mcu_ifu_m_axi_if_awregion(M_AXI_MCU_IFU_AWREGION),
-    .cptra_ss_mcu_ifu_m_axi_if_arregion(M_AXI_MCU_IFU_ARREGION),
-    .cptra_ss_mcu_ifu_m_axi_if_awqos(M_AXI_MCU_IFU_AWQOS),
-    .cptra_ss_mcu_ifu_m_axi_if_arqos(M_AXI_MCU_IFU_ARQOS),
     // SB
     .cptra_ss_mcu_sb_m_axi_if_w_mgr(cptra_ss_mcu_sb_m_axi_if.w_mgr),
     .cptra_ss_mcu_sb_m_axi_if_r_mgr(cptra_ss_mcu_sb_m_axi_if.r_mgr),
-    .cptra_ss_mcu_sb_m_axi_if_awcache(M_AXI_MCU_SB_AWCACHE),
-    .cptra_ss_mcu_sb_m_axi_if_arcache(M_AXI_MCU_SB_ARCACHE),
-    .cptra_ss_mcu_sb_m_axi_if_awprot(M_AXI_MCU_SB_AWPROT),
-    .cptra_ss_mcu_sb_m_axi_if_arprot(M_AXI_MCU_SB_ARPROT),
-    .cptra_ss_mcu_sb_m_axi_if_awregion(M_AXI_MCU_SB_AWREGION),
-    .cptra_ss_mcu_sb_m_axi_if_arregion(M_AXI_MCU_SB_ARREGION),
-    .cptra_ss_mcu_sb_m_axi_if_awqos(M_AXI_MCU_SB_AWQOS),
-    .cptra_ss_mcu_sb_m_axi_if_arqos(M_AXI_MCU_SB_ARQOS),
 
     // Caliptra SS I3C AXI Sub Interface
     .cptra_ss_i3c_s_axi_if_w_sub(cptra_ss_i3c_s_axi_if.w_sub),
     .cptra_ss_i3c_s_axi_if_r_sub(cptra_ss_i3c_s_axi_if.r_sub),
+
+    // USB AXI register interfaces
+    .cptra_ss_usb_combo_s_axi_if_w_sub(cptra_ss_usb_combo_s_axi_if.w_sub),
+    .cptra_ss_usb_combo_s_axi_if_r_sub(cptra_ss_usb_combo_s_axi_if.r_sub),
+    .cptra_ss_usb_dev0_mem_s_axi_if_w_sub(cptra_ss_usb_dev0_mem_s_axi_if.w_sub),
+    .cptra_ss_usb_dev0_mem_s_axi_if_r_sub(cptra_ss_usb_dev0_mem_s_axi_if.r_sub),
+    .cptra_ss_usb_dev1_csr_s_axi_if_w_sub(cptra_ss_usb_dev1_csr_s_axi_if.w_sub),
+    .cptra_ss_usb_dev1_csr_s_axi_if_r_sub(cptra_ss_usb_dev1_csr_s_axi_if.r_sub),
+    .cptra_ss_usb_dev1_mem_s_axi_if_w_sub(cptra_ss_usb_dev1_mem_s_axi_if.w_sub),
+    .cptra_ss_usb_dev1_mem_s_axi_if_r_sub(cptra_ss_usb_dev1_mem_s_axi_if.r_sub),
 
     // Caliptra SS LC Controller AXI Sub Interface
     .cptra_ss_lc_axi_wr_req_i,
@@ -2210,7 +2876,7 @@ caliptra_ss_top #(
     // Caliptra Memory Export Interface
     // Caliptra Core, ICCM and DCCM interface
     .cptra_ss_cptra_core_el2_mem_export(el2_mem_export.veer_sram_src),
-    .mldsa_memory_export_req(mldsa_memory_export.req),
+    .abr_memory_export_req(abr_memory_export.req),
 
     // SRAM interface for mbox
     // Caliptra SS mailbox sram interface
@@ -2228,17 +2894,26 @@ caliptra_ss_top #(
 
 // TRNG Interface
 `ifdef CALIPTRA_INTERNAL_TRNG
-    // External Request
-    .cptra_ss_cptra_core_etrng_req_o(etrng_req),
-    // Physical Source for Internal TRNG
-    .cptra_ss_cptra_core_itrng_data_i(itrng_data),
-    .cptra_ss_cptra_core_itrng_valid_i(itrng_valid),
+    // The FPGA entropy FIFO drives Caliptra's primary iTRNG source. The
+    // secondary source is disabled for this platform.
+    .cptra_ss_cptra_core_etrng0_req_o(etrng_req),
+    .cptra_ss_cptra_core_etrng1_req_o(),
+    .cptra_ss_cptra_core_itrng0_data_i(itrng_data),
+    .cptra_ss_cptra_core_itrng0_valid_i(itrng_valid),
+    .cptra_ss_cptra_core_itrng1_data_i(4'h0),
+    .cptra_ss_cptra_core_itrng1_valid_i(1'b0),
+    .cptra_ss_cptra_core_itrng1_en_i(1'b0),
 `endif
 
     //.cptra_ss_mcu_rom_macro_req_if,
 
     // Caliptra SS MCU
+    `ifdef HTG940_FPGA
+    // HTG940_MCU_LSU_USER_FIX: match FPGA ROM axi_user0 = 1.
+    .cptra_ss_strap_mcu_lsu_axi_user_i(32'h0000_0001),
+    `else
     .cptra_ss_strap_mcu_lsu_axi_user_i(hwif_out.interface_regs.lsu_user.lsu_user.value),
+    `endif
     .cptra_ss_strap_mcu_ifu_axi_user_i(hwif_out.interface_regs.ifu_user.ifu_user.value),
     .cptra_ss_strap_mcu_sram_config_axi_user_i(hwif_out.interface_regs.sram_config_user.sram_config_user.value),
     .cptra_ss_strap_mci_soc_config_axi_user_i(hwif_out.interface_regs.soc_config_user.soc_config_user.value),
@@ -2252,12 +2927,20 @@ caliptra_ss_top #(
     .cptra_ss_mci_mcu_sram_req_if,
     .cptra_ss_mcu_mbox0_sram_req_if,
     .cptra_ss_mcu_mbox1_sram_req_if,
-    .cptra_ss_mcu0_el2_mem_export,
+    .cptra_ss_mcu0_el2_mem_export(cptra_ss_mcu0_el2_mem_export.veer_sram_icache_src),
+
+    .cptra_ss_soc_mcu_mbox0_data_avail(),
+    .cptra_ss_soc_mcu_mbox1_data_avail(),
 
     .cptra_ss_mci_generic_input_wires_i({hwif_out.interface_regs.mci_generic_input_wires[1].value.value, hwif_out.interface_regs.mci_generic_input_wires[0].value.value}),
     .cptra_ss_mci_generic_output_wires_o({hwif_in.interface_regs.mci_generic_output_wires[1].value.next, hwif_in.interface_regs.mci_generic_output_wires[0].value.next}),
 
-    .cptra_ss_strap_mcu_reset_vector_i(hwif_out.interface_regs.mcu_reset_vector.mcu_reset_vector.value),
+    `ifdef HTG940_FPGA
+    // Standalone HTG940: start MCU execution from its mapped ROM.
+       .cptra_ss_strap_mcu_reset_vector_i(32'hB004_0000),
+    `else
+       .cptra_ss_strap_mcu_reset_vector_i(hwif_out.interface_regs.mcu_reset_vector.mcu_reset_vector.value),
+    `endif
     .cptra_ss_mcu_no_rom_config_i(hwif_out.interface_regs.mcu_config.mcu_no_rom_config.value),
     .cptra_ss_mci_boot_seq_brkpoint_i(hwif_out.interface_regs.mcu_config.cptra_ss_mci_boot_seq_brkpoint_i.value),
 
@@ -2274,38 +2957,49 @@ caliptra_ss_top #(
     .cptra_ss_mcu_jtag_tdi_i(mcu_jtag_tdi_i),
     .cptra_ss_mcu_jtag_trst_n_i(mcu_jtag_trst_n_i),
     .cptra_ss_mcu_jtag_tdo_o(mcu_jtag_tdo_o),
-    .cptra_ss_mcu_jtag_tdoEn_o(mcu_jtag_tdoEn_o),
+    .cptra_ss_mcu_jtag_tdoEn_o(),
 
     // Address straps
     .cptra_ss_strap_caliptra_base_addr_i     (64'hA4100000),
     .cptra_ss_strap_mci_base_addr_i          (64'hA8000000),
-    .cptra_ss_strap_recovery_ifc_base_addr_i (64'hA4030100), // I3C controller SecFwRecoveryIf
+    .cptra_ss_strap_i3c_recovery_ifc_base_addr_i(64'hA4030100),
+    .cptra_ss_strap_usb_recovery_ifc_base_addr_i(64'hA4200800),
     .cptra_ss_strap_otp_fc_base_addr_i       (64'hA4060000),
     .cptra_ss_strap_uds_seed_base_addr_i     ({32'h00000000, hwif_out.interface_regs.uds_seed_base_addr.uds_seed_base_addr.value}),
+    .cptra_ss_strap_key_release_base_addr_i({32'h00000000, hwif_out.interface_regs.ss_key_release_base_addr.ss_key_release_base_addr.value}),
+    .cptra_ss_strap_key_release_key_size_i(hwif_out.interface_regs.ss_key_release_key_size.ss_key_release_key_size.value),
+    .cptra_ss_strap_external_staging_area_base_addr_i({32'h00000000, hwif_out.interface_regs.ss_external_staging_area_base_addr.ss_external_staging_area_base_addr.value}),
     .cptra_ss_strap_prod_debug_unlock_auth_pk_hash_reg_bank_offset_i(hwif_out.interface_regs.prod_debug_unlock_auth_pk_hash_reg_bank_offset.prod_debug_unlock_auth_pk_hash_reg_bank_offset.value),
     .cptra_ss_strap_num_of_prod_debug_unlock_auth_pk_hashes_i(hwif_out.interface_regs.num_of_prod_debug_unlock_auth_pk_hashes.num_of_prod_debug_unlock_auth_pk_hashes.value),
     .cptra_ss_strap_caliptra_dma_axi_user_i(hwif_out.interface_regs.dma_axi_user.dma_axi_user.value),
-    .cptra_ss_strap_generic_0_i(hwif_out.interface_regs.ss_strap_generic[0].value.value),
-    .cptra_ss_strap_generic_1_i(hwif_out.interface_regs.ss_strap_generic[1].value.value),
-    .cptra_ss_strap_generic_2_i(hwif_out.interface_regs.ss_strap_generic[2].value.value),
-    .cptra_ss_strap_generic_3_i(hwif_out.interface_regs.ss_strap_generic[3].value.value),
+    .cptra_ss_strap_generic_0_i(32'h0),
+    .cptra_ss_strap_generic_1_i(32'h0),
+    .cptra_ss_strap_generic_2_i(32'h0),
+    .cptra_ss_strap_generic_3_i(32'h0),
     .cptra_ss_debug_intent_i(hwif_out.interface_regs.control.ss_debug_intent.value),            // Debug intent signal
+    .cptra_ss_strap_ocp_lock_en_i(hwif_out.interface_regs.control.ocp_lock_en.value),
 
     // TODO: Connect
-    /*output logic        */ .cptra_ss_dbg_manuf_enable_o(),
-    /*output logic [63:0] */ .cptra_ss_cptra_core_soc_prod_dbg_unlock_level_o(),
+    .cptra_ss_dbg_manuf_enable_o(), // output logic
+    .cptra_ss_cptra_core_soc_prod_dbg_unlock_level_o(), // output logic [63:0]
 
     // LC Clock bypass not interesting for FPGA. Tie to Off so that LC transitions work.
-    .cptra_ss_lc_clk_byp_ack_i(lc_ctrl_pkg::Off),
+    .cptra_ss_lc_clk_byp_ack_i(1'b0),
     .cptra_ss_lc_clk_byp_req_o(/*lc_ctrl_pkg::Off*/),
     .cptra_ss_lc_ctrl_scan_rst_ni_i(1'b1),
+    .cptra_ss_lc_sec_volatile_raw_unlock_en_i(), // TODO: Connect?
 
     .cptra_ss_lc_esclate_scrap_state0_i(hwif_out.interface_regs.mcu_config.cptra_ss_lc_esclate_scrap_state0_i.value),   // NOTE: These two signals are very important. FIXME: Renaming is needed
     .cptra_ss_lc_esclate_scrap_state1_i(hwif_out.interface_regs.mcu_config.cptra_ss_lc_esclate_scrap_state1_i.value),   // If you assert them, Caliptr-SS will enter SCRAP mode
 
     // TODO: Connect?
-    /*output wire*/ .cptra_ss_soc_dft_en_o(),
-    /*output wire*/ .cptra_ss_soc_hw_debug_en_o(),
+    .cptra_ss_soc_dft_en_o(),
+    .cptra_ss_soc_hw_debug_en_o(),
+    .caliptra_ss_life_cycle_steady_state_o(),
+    .caliptra_ss_otp_state_valid_o(),
+    .caliptra_ss_volatile_raw_unlock_success_o(),
+    .cptra_ss_lc_escalate_en_o(),
+    .cptra_ss_lc_check_byp_en_o(),
 
     // Caliptra SS Fuse Controller Interface (Fuse Macros)
     .cptra_ss_fuse_macro_outputs_i (cptra_ss_fuse_macro_outputs_tb),
@@ -2313,11 +3007,11 @@ caliptra_ss_top #(
 
     // Caliptra SS I3C GPIO Interface
     .cptra_ss_i3c_scl_i(i3c_core_scl),
-    .cptra_ss_i3c_sda_i(SDA),
+    .cptra_ss_i3c_sda_i(i3c_core_sda),
     .cptra_ss_i3c_scl_o(),
     .cptra_ss_i3c_sda_o(i3c_core_sda_o),
-    .cptra_ss_i3c_scl_oe(), // TODO: Connect
-    .cptra_ss_i3c_sda_oe(), // TODO: Connect
+    .cptra_ss_i3c_scl_oe(), // Always zero
+    .cptra_ss_i3c_sda_oe(i3c_core_sda_oe),
     .cptra_ss_sel_od_pp_o(i3c_core_sel_od_pp_o),
 
     .cptra_ss_i3c_recovery_payload_available_o(i3c_recovery_payload_available),
@@ -2328,12 +3022,74 @@ caliptra_ss_top #(
 
     .cptra_i3c_axi_user_id_filtering_enable_i(hwif_out.interface_regs.control.i3c_axi_user_id_filtering.value),
 
+
+    // Separate DEV0 and DEV1 SRAM interfaces.
+    .cptra_ss_usb_dev0_mem_q_i(usb_dev0_mem_q),
+    .cptra_ss_usb_dev0_mem_d_o(usb_dev0_mem_d),
+    .cptra_ss_usb_dev0_mem_cs_o(usb_dev0_mem_cs),
+    .cptra_ss_usb_dev0_mem_a_o(usb_dev0_mem_a),
+    .cptra_ss_usb_dev0_mem_web_out_o(usb_dev0_mem_web),
+    .cptra_ss_usb_dev0_mem_bsel_o(usb_dev0_mem_bsel),
+    .cptra_ss_usb_dev1_mem_q_i(usb_dev1_mem_q),
+    .cptra_ss_usb_dev1_mem_d_o(usb_dev1_mem_d),
+    .cptra_ss_usb_dev1_mem_cs_o(usb_dev1_mem_cs),
+    .cptra_ss_usb_dev1_mem_a_o(usb_dev1_mem_a),
+    .cptra_ss_usb_dev1_mem_web_out_o(usb_dev1_mem_web),
+    .cptra_ss_usb_dev1_mem_bsel_o(usb_dev1_mem_bsel),
+    .cptra_ss_usb_dev1_irq_o(),
+    .cptra_ss_usb_dev1_fiq_o(),
+
+    // USB UTMI PHY tie-offs for register-only bring-up
+    .cptra_ss_usb_utmi_clk_i(core_clk),
+    .cptra_ss_usb_utmi_clk_lock_i(1'b1),
+    .cptra_ss_usb_async_disable_i(1'b0),
+    .cptra_ss_usb_utmi_rxdata_i(8'h00),
+    .cptra_ss_usb_utmi_rxvalid_i(1'b0),
+    .cptra_ss_usb_utmi_rxactive_i(1'b0),
+    .cptra_ss_usb_utmi_rxerror_i(1'b0),
+    .cptra_ss_usb_utmi_txdata_o(),
+    .cptra_ss_usb_utmi_txvalid_o(),
+    .cptra_ss_usb_utmi_txready_i(1'b1),
+    .cptra_ss_usb_utmi_reset_o(),
+    .cptra_ss_usb_utmi_suspendm_o(),
+    .cptra_ss_usb_utmi_xcvrselect_o(),
+    .cptra_ss_usb_utmi_termselect_o(),
+    .cptra_ss_usb_utmi_opmode_o(),
+    .cptra_ss_usb_utmi_linestate_i(2'b00),
+    .cptra_ss_usb_utmi_vcontrol_o(),
+    .cptra_ss_usb_utmi_vcontrolloadm_o(),
+    .cptra_ss_usb_utmi_vstatus_i(8'h00),
+
+    // USB ULPI PHY external interface
+    .cptra_ss_usb_ulpi_clk_i(USB_ULPI_CLK),
+    .cptra_ss_usb_ulpi_rxdata_i(usb_ulpi_rxdata),
+    .cptra_ss_usb_ulpi_txdata_o(usb_ulpi_txdata),
+    .cptra_ss_usb_ulpi_txenable_o(usb_ulpi_txenable),
+    .cptra_ss_usb_ulpi_dir_i(USB_ULPI_DIR),
+    .cptra_ss_usb_ulpi_stp_o(USB_ULPI_STP),
+    .cptra_ss_usb_ulpi_nxt_i(USB_ULPI_NXT),
+    .cptra_ss_usb_ulpi_ddr_sel_i(1'b0),
+
+    // USB VBus/recovery tie-offs
+    .cptra_ss_usb_USB_VBus_i(1'b1),
+    .cptra_ss_usb_frametoggle_o(),
+    .cptra_ss_usb_recovery_payload_available_o(usb_recovery_payload_available),
+    .cptra_ss_usb_recovery_payload_available_i(usb_recovery_payload_available),
+    .cptra_ss_usb_recovery_image_activated_o(usb_recovery_image_activated),
+    .cptra_ss_usb_recovery_image_activated_i(usb_recovery_image_activated),
+    // Preserve the HTG940 bring-up policy: USB AXI user filtering is disabled.
+    .cptra_ss_usb_combo_enable_axi_user_filtering_i(1'b0),
+    .cptra_ss_usb_combo_priv_axi_users_i('{default: '0}),
+    .cptra_ss_usb_dev1_enable_axi_user_filtering_i(1'b0),
+    .cptra_ss_usb_dev1_priv_axi_users_i('{default: '0}),
+
     .cptra_ss_cptra_core_generic_input_wires_i({hwif_out.interface_regs.generic_input_wires[1].value.value, hwif_out.interface_regs.generic_input_wires[0].value.value}),
+    .cptra_ss_cptra_core_generic_output_wires_o({hwif_in.interface_regs.generic_output_wires[1].value.next, hwif_in.interface_regs.generic_output_wires[0].value.next}),
     .cptra_ss_cptra_core_scan_mode_i(hwif_out.interface_regs.control.scan_mode.value),
     .cptra_error_fatal(),
     .cptra_error_non_fatal()
 );
-
+    assign ss_ocp_lock_in_progress = caliptra_ss_top_0.caliptra_top_dut.soc_ifc_top1.ss_ocp_lock_in_progress;
     // Hierarchical references to generic output wires register. Use as input to log FIFO.
     assign fifo_write_en = caliptra_ss_top_0.caliptra_top_dut.soc_ifc_top1.i_soc_ifc_reg.field_combo.CPTRA_GENERIC_OUTPUT_WIRES[0].generic_wires.load_next;
     assign fifo_char[7:0] = caliptra_ss_top_0.caliptra_top_dut.soc_ifc_top1.i_soc_ifc_reg.field_combo.CPTRA_GENERIC_OUTPUT_WIRES[0].generic_wires.next[7:0];
@@ -2347,3 +3103,6 @@ caliptra_ss_top #(
     assign dbg_log            = hwif_out.fifo_regs.dbg_fifo_push.in_data.value[7:0];
 
 endmodule
+
+
+// HTG940_UART_LOGS_V1
