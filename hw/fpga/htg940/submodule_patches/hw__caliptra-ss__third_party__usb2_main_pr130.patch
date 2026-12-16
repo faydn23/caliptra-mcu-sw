@@ -1,0 +1,90 @@
+diff --git a/src/integration/rtl/ip_xxx_3511_hs_mem_compound_wrapper.sv b/src/integration/rtl/ip_xxx_3511_hs_mem_compound_wrapper.sv
+index 31e6bde..dd67818 100755
+--- a/src/integration/rtl/ip_xxx_3511_hs_mem_compound_wrapper.sv
++++ b/src/integration/rtl/ip_xxx_3511_hs_mem_compound_wrapper.sv
+@@ -620,7 +620,7 @@ module ip_xxx_3511_hs_mem_compound_wrapper
+     //.C_PLL_ENABLE(1'b0),   // FALSE: no on-chip PLL
+     // C_PLL_DIVIDER left at the IP default: C_PLL_ENABLE is FALSE
+     .C_ULPI_SUPPORT(1'b1), // TRUE
+-    .C_UTMI_SUPPORT(1'b1), // TRUE
++    .C_UTMI_SUPPORT(1'b0), // FALSE
+     .C_EXTEND_TX_DELAY(1'b1), // TRUE
+     .G_SIM_CHIRP_TIMERS(G_SIM_CHIRP_TIMERS)
+   ) u_hub_compound (
+diff --git a/src/usb_hub_composite_device/RTL/RTL/usb_app_hw_hub.m.vhdl b/src/usb_hub_composite_device/RTL/RTL/usb_app_hw_hub.m.vhdl
+index bcbe13e..00a1de9 100644
+--- a/src/usb_hub_composite_device/RTL/RTL/usb_app_hw_hub.m.vhdl
++++ b/src/usb_hub_composite_device/RTL/RTL/usb_app_hw_hub.m.vhdl
+@@ -30,6 +30,7 @@ port (
+       sync_busreset          : in  std_logic;
+ 
+       pie_speed              : in  std_logic_vector( 1 downto 0);
++      pie_sof                : in  std_logic;
+ 
+       -- HUB Status IN endpoint
+       hub_epin_req           : in  std_logic;
+@@ -92,6 +93,7 @@ signal hub_l1_status           : t_hub_status;
+ type t_hub_port_lpm_hird is array(C_HUB_NB_PORTS-1 downto 0) of std_logic_vector(3 downto 0);
+ signal hub_port_lpm_hird_sw_array : t_hub_port_lpm_hird;
+ signal hub_port_lpm_hird_hw_array : t_hub_port_lpm_hird;
++signal hub_epin_enable_buffer_lvl : std_logic;
+ 
+ begin
+ 
+@@ -436,9 +438,22 @@ begin
+   for i in 0 to C_HUB_NB_PORTS-1 loop
+     var_active := var_active or hub_port_status_change(i);
+   end loop;
+-  hub_epin_enable_buffer <= var_active;
++  hub_epin_enable_buffer_lvl <= var_active;
+ end process PROC_EPIN_ACTIVE;
+ 
++-- Generate a pulse at the start of the microframe to reload the data in the IN endpoint
++PROC_EPIN_ACTIVE_PULSE : process(sys_clk, sys_rst_n)
++begin
++  if sys_rst_n = '0' then
++    hub_epin_enable_buffer <= '0';
++  elsif rising_edge(sys_clk) then
++    hub_epin_enable_buffer <= '0';
++    if pie_sof = '1' then
++      hub_epin_enable_buffer <= hub_epin_enable_buffer_lvl;
++    end if;
++  end if;
++end process PROC_EPIN_ACTIVE_PULSE;
++
+ hub_epin_stall         <= '0';
+ hub_epin_clear_buffer  <= '0';
+ hub_epin_buffer_size   <= std_logic_vector(to_unsigned(((C_HUB_NB_PORTS+1)/8)+1,7));
+diff --git a/src/usb_hub_composite_device/RTL/RTL/usb_ep0_hub_descr.m.vhdl b/src/usb_hub_composite_device/RTL/RTL/usb_ep0_hub_descr.m.vhdl
+index 79619a5..cf68e26 100644
+--- a/src/usb_hub_composite_device/RTL/RTL/usb_ep0_hub_descr.m.vhdl
++++ b/src/usb_hub_composite_device/RTL/RTL/usb_ep0_hub_descr.m.vhdl
+@@ -249,7 +249,7 @@ begin
+   var_result(var_address)(23 downto 16) := X"10"; --bDescriptorType = DEVICE_CAPABILITY
+   var_result(var_address)(31 downto 24) := X"02"; --bDevCapabilityType = USB2.0 Extension
+   var_address := var_address+1;
+-  var_result(var_address)( 7 downto  0) := X"02"; --bmAttributes
++  var_result(var_address)( 7 downto  0) := X"06"; --bmAttributes - enable BESL format
+   var_result(var_address)(15 downto  8) := X"00"; --bmAttributes
+   var_result(var_address)(23 downto 16) := X"00"; --bmAttributes
+   var_result(var_address)(31 downto 24) := X"00"; --bmAttributes
+diff --git a/src/usb_hub_composite_device/RTL/STRUCTURE/ip_xxx_3511_hs_mem_compound_structure.a.vhdl b/src/usb_hub_composite_device/RTL/STRUCTURE/ip_xxx_3511_hs_mem_compound_structure.a.vhdl
+index f08e2ec..ed86856 100644
+--- a/src/usb_hub_composite_device/RTL/STRUCTURE/ip_xxx_3511_hs_mem_compound_structure.a.vhdl
++++ b/src/usb_hub_composite_device/RTL/STRUCTURE/ip_xxx_3511_hs_mem_compound_structure.a.vhdl
+@@ -743,6 +743,7 @@ component usb_app_hw_hub
+         sys_rst_n                : in  std_logic;
+         sync_busreset            : in  std_logic;
+         pie_speed                : in  std_logic_vector( 1 downto 0);
++        pie_sof                  : in  std_logic;
+         hub_epin_req             : in  std_logic;
+         hub_epin_gnt             : out std_logic;
+         hub_epin_addr            : in  std_logic_vector(2 downto 0);
+@@ -2304,6 +2305,7 @@ usb_app_hw_hub_1 : usb_app_hw_hub
+       sys_rst_n              => hresetn,
+       sync_busreset          => sync_busreset,
+       pie_speed              => sync_pie_speed,
++      pie_sof                => sync_set_frameint,
+       hub_epin_req           => upd_dma_req_ep_hub,
+       hub_epin_gnt           => upd_dma_gnt_ep_noram,
+       hub_epin_addr          => upd_dma_addr(4 downto 2),

@@ -1,0 +1,67 @@
+[
+  {
+    "path": "hw/caliptra-ss",
+    "selection": "Caliptra-SS main snapshot at fdd861ca90c8e3569655b0a879fd522b4409461d; USB2 explicitly pinned to main",
+    "commit": "a1b8a649f766d0a94ef6e5c1f85688fbc3497048",
+    "patch": "hw__caliptra-ss_main_fdd861ca.patch",
+    "patch_sha256": "c5b332c3706761e6f4ff3d47b9456fe7f8f4e779988983d9a4a9737110d463e7",
+    "upstream_main_commit": "fdd861ca90c8e3569655b0a879fd522b4409461d"
+  },
+  {
+    "path": "hw/caliptra-ss/third_party/caliptra-rtl",
+    "selection": "Caliptra-RTL main; Adams Bridge explicitly pinned to main",
+    "commit": "7d973412d839b7f0c8452c73822f8d3f1e22d6d6",
+    "patch": "hw__caliptra-ss__third_party__caliptra-rtl_main_078c5f.patch",
+    "patch_sha256": "41aec5417bff8b59a02ebc014e0cf2a4ddcf3a4147a1b583f52b64acd98643c5",
+    "upstream_main_commit": "078c5f06133cc31f4c5b192b1dc215796ee4781b"
+  },
+  {
+    "path": "hw/caliptra-ss/third_party/caliptra-rtl/submodules/adams-bridge",
+    "selection": "main; explicit override of Core parent gitlink",
+    "commit": "1ca2215924fc28089fcf1295e295df4103d667ec"
+  },
+  {
+    "path": "hw/caliptra-ss/third_party/cocotbext-i3c",
+    "commit": "6ac073dbfcc61bb58b3d4d2949756445685e3c3b"
+  },
+  {
+    "path": "hw/caliptra-ss/third_party/i3c-core",
+    "commit": "758aa0f37a3a6a8d69fa79d7ed90ff5faf561b02"
+  },
+  {
+    "path": "hw/caliptra-ss/third_party/i3c-core/third_party/axi-vip",
+    "commit": "6aeb0a5ba7810dafd96145f0e569db6996464b0e"
+  },
+  {
+    "path": "hw/caliptra-ss/third_party/i3c-core/third_party/caliptra-rtl",
+    "commit": "f216cee1e3945949b16b7b2d410907d56355ae1d"
+  },
+  {
+    "path": "hw/caliptra-ss/third_party/i3c-core/third_party/caliptra-rtl/submodules/adams-bridge",
+    "commit": "e59eba955eac2a1adcb059f250641ede78e304be"
+  },
+  {
+    "path": "hw/caliptra-ss/third_party/i3c-core/third_party/cocotbext-i3c",
+    "commit": "6456315697d980ba59ff09448b89941346a3ce16"
+  },
+  {
+    "path": "hw/caliptra-ss/third_party/usb2",
+    "selection": "USB2 main (includes merged PR #208 and PR #209); FPGA ULPI-only wrapper compatibility",
+    "commit": "1eb90ac28ddd255744b175862976fa753c7f0e5a",
+    "patch": "hw__caliptra-ss__third_party__usb2_main_84d4f.patch",
+    "patch_sha256": "1cf59b6ef7b7fa67eaca922c703c98689d7460919250e3c6202b07d22a479e83",
+    "upstream_main_commit": "84d4f7784fbe9d05395d5138bd4e69a107735d9f"
+  },
+  {
+    "path": "hw/caliptra-ss/third_party/usb2/submodules/caliptra-rtl",
+    "commit": "6851766e90a6fdbe7b1e565047810e1628a8af99"
+  },
+  {
+    "path": "hw/caliptra-ss/third_party/usb2/submodules/caliptra-rtl/submodules/adams-bridge",
+    "commit": "874bcedfe62d7dcf422315bc699bce2c1c3a6ee0"
+  },
+  {
+    "path": "network/net/lwip",
+    "commit": "4599f551dead9eac233b91c0b9ee5879f5d0620a"
+  }
+]

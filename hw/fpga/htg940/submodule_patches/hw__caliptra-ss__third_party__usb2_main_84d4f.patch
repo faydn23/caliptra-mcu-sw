@@ -1,0 +1,1861 @@
+diff --git a/src/integration/rtl/ip_xxx_3511_hs_mem_compound_wrapper.sv b/src/integration/rtl/ip_xxx_3511_hs_mem_compound_wrapper.sv
+index 9304ded..d6e4061 100755
+--- a/src/integration/rtl/ip_xxx_3511_hs_mem_compound_wrapper.sv
++++ b/src/integration/rtl/ip_xxx_3511_hs_mem_compound_wrapper.sv
+@@ -620,7 +620,7 @@ module ip_xxx_3511_hs_mem_compound_wrapper
+     //.C_PLL_ENABLE(1'b0),   // FALSE: no on-chip PLL
+     // C_PLL_DIVIDER left at the IP default: C_PLL_ENABLE is FALSE
+     .C_ULPI_SUPPORT(1'b1), // TRUE
+-    .C_UTMI_SUPPORT(1'b1), // TRUE
++    .C_UTMI_SUPPORT(1'b0), // FALSE
+     .C_EXTEND_TX_DELAY(1'b1), // TRUE
+     .G_SIM_CHIRP_TIMERS(G_SIM_CHIRP_TIMERS)
+   ) u_hub_compound (
+
+diff --git a/docs/USB2_Programmers_Guide.md b/docs/USB2_Programmers_Guide.md
+index 43bce284..0fe63246 100644
+--- a/docs/USB2_Programmers_Guide.md
++++ b/docs/USB2_Programmers_Guide.md
+@@ -620,7 +620,7 @@ This section gives an overview of the register set used to control the hardware
+ | 0x08 | USB Endpoint List Start Address | RW | Contains the start address of the Endpoint List stored in memory. |
+ | 0x0C | USB Data Buffer Start Address | RW | Contains the start address of the endpoint data buffers in memory. |
+ | 0x10 | LPM | RW | Contains fields for Link Power Management support. L1 is not supported (section 1). |
+-| 0x14 | USB EP Skip | RW | Used to indicate to hardware that the corresponding endpoint must be deactivated (Active bit cleared). Use read-modify-write (section 4.2). |
++| 0x14 | USB EP Skip | RW | Used to indicate to hardware that the corresponding endpoint must be deactivated (Active bit cleared). A write loads every SKIP bit; it is not write-1-to-set. Hardware clears a bit when that endpoint's skip completes. |
+ | 0x18 | USB EP Buffer In Use | RW | Used for double buffering. Indicates which buffer is currently in use for each endpoint. |
+ | 0x1C | USB EP Buffer Config | RW | Indicates whether each endpoint uses single buffering or double buffering. |
+ | 0x20 | USB Interrupt Status Register | RWC | Contains interrupt status bits for the various USB interrupts. |
+@@ -661,7 +661,8 @@ Firmware MUST obey the endpoint-entry ownership rules:
+ - It may set `Active` to `1`; hardware clears it when the buffer completes, a short packet is received, `NBytes` reaches zero, or a skip operation completes.
+ - Firmware MUST NOT modify a command/status word while its `Active` bit is `1`.
+ - Firmware may modify `Disabled` or `Stall` only while `Active = 0`.
+-- To deactivate an active buffer, firmware MUST set the endpoint bit in `EPSKIP` with a read-modify-write. This keeps other pending skip bits set. Firmware must not modify the endpoint word until hardware clears the bit. See [`usb_reg_if_1/2`](USB2_uArch_Description.md#usb_reg_if_12---dev0dev1-usb-register-controllers).
++- To deactivate an active buffer, firmware MUST set the endpoint bit in `EPSKIP` with a read-modify-write. This keeps other pending skip bits set. Firmware must not modify the endpoint word until hardware clears the bit. See [`usb_reg_if_1/2`](USB2_uArch_Description.md#usb_reg_if_12---dev0dev1-usb-register-controllers). 
++   - Firmware MUST NOT have more than one EPSKIP writer at a time. Either keep at most one skip request outstanding per device, or write the full set of endpoints that still need a skip; a write with a zero cancels a pending skip on that endpoint.
+ - Buffer address and `NBytes` fields MUST remain within the device instance's assigned RAM region.
+ 
+ The Endpoint Command/Status List start register points to the start of the list containing all endpoint information in memory. Endpoint ordering is fixed.
+@@ -704,7 +705,7 @@ EP0 OUT Buffer Descriptor
+ |28   | TR | Toggle reset When software sets this bit to one, the HW will reset the toggle value to 0b. <br>For the control endpoint 0, this is not needed to be used because the hardware resets the endpoint toggle to one for both directions when a setup token is received.|
+ |29   | S | Stall. <br>0: The selected endpoint is not stalled. <br>1: The selected endpoint is stalled.<br>The active bit has always higher priority than the Stall bit. This means that a Stall handshake is only sent when the active bit is 0 and the stall bit is one. Software can only modify this bit when the active bit is 0. |
+ |30   | R | Reserved |
+-|31   | A | Active. The buffer is enabled. HW can use the buffer to store received OUT data or to transmit data on the IN endpoint. Software can only set this bit to 1. As long as this bit is set to one, software is not allowed to update any of the values in this 32-bit word. In case software wants to deactivate the buffer, it must set the corresponding “skip” bit in the USB endpoint skip register (section 4.2). Hardware can only write this bit to 0. It will do this when it receives a short packet or when the NBytes field transitions to 0 or when software has written a one to the “skip” bit. If hardware receives a token for an endpoint that is not active, it will return the following handshake or data: <br>- Non-isochronous endpoint: NAK handshake is sent. <br>- Isochronous IN endpoint: empty data packet is sent. <br>- Isochronous OUT endpoint: received data is ignored and no handshake is sent. |
++|31   | A | Active. The buffer is enabled. HW can use the buffer to store received OUT data or to transmit data on the IN endpoint. Software can only set this bit to 1. As long as this bit is set to one, software is not allowed to update any of the values in this 32-bit word. In case software wants to deactivate the buffer, it must set the corresponding “skip” bit in the USB endpoint skip register (section 4.2). Hardware can only write this bit to 0. It will do this when it receives a short packet or when the NBytes field transitions to 0 or when software has written a one to the “skip” bit. If hardware receives a token for an endpoint that is not active, it will return the following handshake or data: <br>- Non-isochronous endpoint: NAK handshake is sent. <br>- Isochronous IN endpoint: no data packet is sent, also when `S = 1`. To send data or a zero-length packet, firmware MUST set `A = 1` before the IN token (see [`usb_pie_1`](USB2_uArch_Description.md#usb_pie_1---usb-protocol-and-interface-engine)). <br>- Isochronous OUT endpoint: received data is ignored and no handshake is sent. |
+ 
+ EP0 IN Buffer Descriptor
+ | Bits | Field | Description      |
+@@ -746,6 +747,112 @@ EP0 SETUP Buffer Descriptor
+ >
+ > If `length` is smaller than a received packet, hardware reports `ERROR_OVERRUN` and returns a handshake on the isochronous transaction, which USB 2.0 section 8.5.5 forbids.
+ 
++#### 4.2.4 Generic Endpoint Buffer Management
++
++Generic endpoints support single-buffer and double-buffer modes for managing USB IN and OUT data transfers. The buffering mode is configured independently for each endpoint direction using the corresponding `BUF_SB` bit in the USB EP Buffer Configuration register.
++Each generic endpoint has two buffer descriptor entries in the Endpoint Control List (ECL), identified as Buffer 0 and Buffer 1. Each descriptor contains the buffer address offset, transfer byte count (`NBytes`), and command/status bits used to control the transfer.
++The USB EP Buffer In Use register identifies which buffer is selected for the next USB transaction. Depending on the configured buffering mode, hardware either continues using the selected buffer or switches between the two buffers upon transfer completion.
++Software is responsible for initializing buffer descriptors, programming transfer parameters, and activating buffers. Hardware manages packet transmission or reception, updates the transfer state, and clears the `Active` bit when the buffer transfer completes or is terminated.
++Software MUST NOT modify an endpoint buffer descriptor while its `Active` bit is set. This ensures that software updates do not conflict with hardware updates to the descriptor.
++
++The following subsections describe the supported buffering modes.
++
++##### 4.2.4.1 Single-Buffer Mode
++
++In single-buffer mode, hardware uses one selected buffer for endpoint data transfers.
++To enable single-buffer mode, software MUST clear the corresponding `BUF_SB` bit (set to `0`) in the USB EP Buffer Configuration register.
++Software can select the buffer to be used by configuring the corresponding bit in the USB EP Buffer In Use register.
++To initiate a transfer, software programs the endpoint buffer descriptor with the required transfer parameters, including the buffer address and `NBytes`, and sets the `Active` bit.
++Once activated, hardware transmits or receives successive USB packets using the selected buffer. Hardware updates the buffer address offset and decrements `NBytes` as packets are successfully processed.
++
++When `NBytes` reaches zero, hardware:
++- Clears the `Active` bit in the buffer descriptor.
++- Sets the corresponding endpoint interrupt status bit in the USB Interrupt Status register (`INTSTAT`).
++
++A transfer may also complete when a short packet is received, as described by the endpoint descriptor's `Active` bit behavior.
++Software MUST wait until hardware clears the `Active` bit before modifying the endpoint buffer descriptor. This prevents hardware from overwriting newly programmed values with stale values retained in its internal cache.
++If software needs to terminate an active transfer before completion, it MUST set the corresponding endpoint `SKIP` bit in the USB Endpoint Skip register (`EPSKIP`).
++Software MUST wait for hardware to clear the `Active` bit before reprogramming the buffer descriptor.
++
++##### 4.2.4.2 Double-Buffer Mode
++
++In double-buffer mode, an endpoint uses two buffer descriptors, Buffer 0 and Buffer 1, allowing software and hardware to operate on alternate buffers.
++This enables software to prepare a buffer for a subsequent transfer while hardware processes the currently selected buffer.
++To enable double-buffer mode, software MUST set the corresponding `BUF_SB` bit (set to `1`) in the USB EP Buffer Configuration register.
++The USB EP Buffer In Use register identifies which buffer hardware will use when the next USB token is received.
++Software programs the buffer descriptors with their respective buffer addresses, transfer byte counts, and command/status information.
++When hardware completes a transfer and clears the `Active` bit of the currently selected buffer, it automatically switches the buffer selection to the alternate buffer.
++Software can also explicitly select the buffer to be used by writing the corresponding bit in the USB EP Buffer In Use register.
++Software MUST NOT modify a buffer descriptor while its `Active` bit is set. A buffer may be reprogrammed only after hardware has cleared its `Active` bit.
++Software SHOULD prepare and activate the alternate buffer before it is selected by hardware to minimize interruptions between successive transfers.
++Double buffering does not guarantee uninterrupted transfers. Software remains responsible for ensuring that a valid, active buffer is available when hardware attempts to process the next USB transaction.
++
++
++#### 4.2.5 Generic Endpoint Special Cases
++
++The following subsections describe special endpoint handling requirements related to buffer activation, STALL generation, endpoint halt recovery, and USB configuration changes.
++
++##### 4.2.5.1 Active Bit Usage
++
++The `Active` bit controls whether hardware can access an endpoint buffer for USB data transfers.
++Its usage differs between OUT and IN endpoints:
++
++- **OUT endpoint:** Software programs `NBytes` with the maximum number of bytes the buffer can receive and sets the `Active` bit to `1`.
++- **IN endpoint:** Software programs `NBytes` with the   number of bytes to be transmitted and sets the `Active` bit to `1`.
++
++While `Active` is set, hardware owns the buffer descriptor and may update its address offset and remaining byte count.
++- Software MUST NOT modify the descriptor until hardware clears the `Active` bit.
++- Software MUST use the corresponding `EPSKIP` bit to request deactivation of an active buffer before transfer completion.
++
++##### 4.2.5.2 STALL Handshake Generation
++
++A STALL handshake is generated only when all the following conditions are satisfied:
++
++- The endpoint is enabled (`Disabled = 0`).
++- The endpoint buffer is inactive (`Active = 0`).
++- The endpoint STALL bit is set (`S = 1`).
++
++The `Active` bit has priority over the STALL bit. Therefore, setting `S = 1` while `Active = 1` does not immediately cause hardware to return a STALL handshake.
++Software MUST ensure that the endpoint buffer is inactive before relying on the STALL bit to reject subsequent transactions.
++If an active transfer must be terminated before generating STALL, software MUST first request buffer deactivation using the corresponding `EPSKIP` bit and wait until hardware clears the `Active` bit.
++
++##### 4.2.5.3 Clear Feature (Endpoint Halt)
++
++When a non-control endpoint is halted, the USB host can issue a standard `CLEAR_FEATURE(ENDPOINT_HALT)` request to restore normal endpoint operation.
++Upon accepting this request, device firmware MUST clear the endpoint STALL condition and reset its data toggle to DATA0.
++The required programming sequence depends on the endpoint buffering mode.
++
++**Single-buffer mode:**
++
++1. Ensure the endpoint buffer is inactive.
++2. Clear the STALL bit (`S = 0`).
++3. Set the Toggle Reset bit (`TR = 1`) to reset the endpoint data toggle to DATA0.
++
++**Double-buffer mode:**
++
++1. Ensure the endpoint buffers are inactive before modifying their command/status entries.
++2. Clear the STALL bit (`S = 0`) in both Buffer 0 and Buffer 1.
++3. Read the corresponding bit in the USB EP Buffer In Use register to determine the currently selected buffer.
++4. Set the Toggle Reset bit (`TR = 1`) in the descriptor of the selected buffer to reset the endpoint data toggle    to DATA0.
++
++Software MUST complete the required endpoint state updates before resuming normal data transfers.
++
++##### 4.2.5.4 Set Configuration
++
++When the USB device receives a `SET_CONFIGURATION` request with a non-zero configuration value, firmware MUST configure the endpoints required by the selected USB configuration.
++
++For each endpoint used by the selected configuration, firmware MUST:
++
++1. Enable the endpoint by clearing its `Disabled` bit    (`D = 0`).
++2. Clear any existing endpoint STALL condition. 
++3. For bulk and interrupt endpoints, reset the endpoint data toggle to DATA0 using the procedure described in Section 4.2.5.3. Isochronous endpoints do not use data toggles and MUST keep `TR = 0`.
++4. Initialize the endpoint buffer descriptors as required by the selected configuration.
++
++For endpoints that are not used by the selected configuration, firmware MUST set the `Disabled` bit (`D = 1`).
++
++Software MUST ensure that endpoint configuration changes do not modify active buffer descriptors.
++
++
+ <a name="ocp-recovery-programming"></a>
+ 
+ ### 4.3 OCP Recovery Programming
+diff --git a/docs/USB2_uArch_Description.md b/docs/USB2_uArch_Description.md
+index e6abc9e4..97230de8 100644
+--- a/docs/USB2_uArch_Description.md
++++ b/docs/USB2_uArch_Description.md
+@@ -322,7 +322,7 @@ scan_pie_clk_sel = 1 -> pie_clk = ulpi_clk
+ | `usb_axi_aresetn` | Input | 1 | `usb_axi_aclk` | Active low | Active-low reset for the AXI interfaces and system-side USB logic. Its deassertion is synchronized before entering the `pie_clk` domain. Asserts asynchronously; deasserts synchronously to `usb_axi_aclk`. |
+ | `utmi_clk` | Input | 1 | - | Rising edge | Clock supplied by the UTMI PHY. It is selected as `pie_clk` in normal UTMI mode, or in scan mode when `scan_pie_clk_sel = 0`. |
+ | `ulpi_clk` | Input | 1 | - | Rising edge | Clock supplied by the ULPI PHY. It is selected as `pie_clk` in normal ULPI mode, or in scan mode when `scan_pie_clk_sel = 1`. |
+-| `sys_utmi_clkin_lock` | Input | 1 | Async | Active high | Indicates that the UTMI input clock is available and stable. It qualifies the UTMI clock-status and low-power transition logic. Synchronized internally to `utmi_clk`. |
++| `sys_utmi_clkin_lock` | Input | 1 | Async | Active high | Indicates that the UTMI input clock is available and stable. It qualifies the UTMI clock-status and low-power transition logic. In functional mode, low asynchronously asserts the UTMI clock-gate disable; the default `usb_and_icg` closes the gate in the next low phase of `utmi_clk`. Re-enabling after it returns high is synchronized to `utmi_clk`. |
+ 
+ The reset distribution is summarized below:
+ 
+@@ -354,7 +354,7 @@ and pending internal wake-up requests.
+ | `usb_needclk` | Output | 1 | Async | Active high | Requests that the USB reference clock to the UTMI PHY remains available or be restarted. Driven by a `pie_clk` flop that can be set asynchronously. |
+ | `sys_donotwakeup_n` | Input | 1 | Async | Active low | When low, inhibits the `set_clock_on` and `set_clock_on_ulpi` wake requests. It does not immediately force `usb_needclk` low; clock shutdown follows the countdown and reset behavior described below. Not synchronized internally. |
+ | `sys_dev_wakeup_n` | Input | 1 | Async | Active low | External system wake-up request. A low value contributes to the internal clock/wake requests when `sys_donotwakeup_n` is high. Not synchronized internally. |
+-| `sys_utmi_clkin_lock` | Input | 1 | Async | Active high | Qualifies UTMI clock availability and the associated low-power control logic. Synchronized internally to `utmi_clk`. |
++| `sys_utmi_clkin_lock` | Input | 1 | Async | Active high | Qualifies UTMI clock availability and the associated low-power control logic. In functional mode, low asynchronously asserts the UTMI clock-gate disable; the default `usb_and_icg` closes the gate in the next low phase of `utmi_clk`. Re-enabling after it returns high is synchronized to `utmi_clk`. |
+ 
+ In both UTMI and ULPI modes, `usb_needclk` reflects `clock_on`. Reset asserts
+ `clock_on`; an allowed `set_clock_on` request reloads the clock-off counter
+@@ -369,6 +369,23 @@ mode, PHY wake is requested separately through `ulpi_pwrctrl_wakeup`.
+ Consequently, driving `sys_donotwakeup_n` low is not an immediate clock-off
+ acknowledgement.
+ 
++The UTMI clock qualifier (`utmi_clk_not_ok_s` and `utmi_clk_not_ok_ss`)
++drives the disable input of the UTMI clock gate before the `pie_clk`
++multiplexer. Reset sets the qualifier asynchronously in all modes. When
++`scan_mode` is low, `sys_utmi_clkin_lock` low or `clock_on` low also sets it
++asynchronously. The disable therefore asserts without a `utmi_clk` edge, even if
++the PLL has lost lock and `utmi_clk` has stopped.
++
++The default `usb_and_icg` updates its enable only while `utmi_clk` is low. An
++asserted disable does not truncate a clock pulse that is already high, and it
++does not force a clock that has stopped high to go low. The gate closes during
++the next low phase of `utmi_clk`.
++
++The gate re-enables only after three conditions are met: reset is released,
++`sys_utmi_clkin_lock` and `clock_on` are both high, and two `utmi_clk` edges have
++passed. When `scan_mode` is high, only reset sets the qualifier asynchronously;
++otherwise it follows the clocked qualifier.
++
+ The top-level wake-up logic can detect changes in the USB line state and ULPI
+ low-power interrupt indications. A pending wake-up request remains asserted
+ until the USB clock is running and the PIE has left the low-power state.
+@@ -985,6 +1002,30 @@ For a received SETUP transaction, the PIE:
+ 4. transfers the eight-byte SETUP payload to the endpoint data manager;
+ 5. generates a SETUP-received event once the packet has been accepted.
+ 
++The PIE does not use EOP to check the length of a token, SOF, or handshake
++packet. It accepts a token or SOF packet when its three bytes, including
++CRC5, are correct. It accepts a handshake packet when its PID byte is
++correct. Bytes received after these bytes and before EOP do not change the
++result. A compliant host does not send these bytes (USB 2.0 8.4.1, 8.4.5).
++
++When the PIE receives an IN token for an isochronous endpoint with `A = 0`
++or `S = 1`, it sends no data packet. The data for that frame or microframe
++is lost. To send data or a zero-length packet, firmware must set `A = 1`
++before the IN token.
++
++For a high-bandwidth isochronous endpoint, the PIE expects all transactions
++of one microframe to that endpoint one after the other. If an IN, OUT,
++SETUP, or PING token to a different endpoint or USB address comes between
++them, the PIE ends the isochronous transfer for that microframe and sets
++`ERR_CODE`. It does not answer that token.
++
++At High-Speed, the PIE answers a bulk or control OUT DATA packet with NYET
++when `NBytes` of the buffer in use is not more than the maximum packet
++size. For a double-buffered endpoint, the PIE does not check the other
++buffer. The host then sends PING. The PIE answers PING with ACK when the
++buffer in use is active, and with NAK when it is not. No data is lost, but
++throughput is lower.
++
+ ---
+ 
+ ### `usb_synchronizer_1` - USB Clock-Domain Bridge
+@@ -2264,6 +2305,14 @@ clears the bit. If `A` was 1, the endpoint interrupt status is set. If `A`
+ is already 0, the skip makes no change. USB endpoint accesses have priority
+ over skips. See <https://github.com/chipsalliance/usb2/issues/173>.
+ 
++`INFO.ERR_CODE` is a debug field. The PIE drops a corrupted or unexpected
++packet without a response. `ERR_CODE` shows the last error type that the
++PIE reports. DEV0 and DEV1 both get each report, also for a packet to the
++Hub, to the other device, or to another USB device. For example, an EXT
++token to another USB address sets `ERROR_TR_EOP` (`1000`). No hardware
++function uses `ERR_CODE`. OCP Recovery uses only the PIE `ERROR_DATA_CRC`
++report; see [Protocol Error Codes](#protocol-error-codes).
++
+ When a SETUP packet is received for the selected software device, the
+ corresponding register controller:
+ 
+diff --git a/src/usb_hub_composite_device/RTL/RTL/usb_dma.m.vhdl b/src/usb_hub_composite_device/RTL/RTL/usb_dma.m.vhdl
+index 1c83cab7..8243c5eb 100644
+--- a/src/usb_hub_composite_device/RTL/RTL/usb_dma.m.vhdl
++++ b/src/usb_hub_composite_device/RTL/RTL/usb_dma.m.vhdl
+@@ -43,6 +43,7 @@ port (
+       sync_sieint_epinfo_epnr:    in  std_logic_vector(3 downto 0);
+       sync_sieint_epinfo_epdir:   in  std_logic;
+       sync_sieint_epinfo_setup:   in  std_logic;
++      sync_swdev_selected:        in  std_logic;
+       epinfo_sync_valid:          out std_logic;                   
+  
+       epinfo_sync_active:         out std_logic;
+@@ -92,6 +93,10 @@ end usb_dma;
+       
+ architecture RTL of usb_dma is
+ 
++-- USB 2.0 Secs. 8.4.6.4 and 8.5.3: accept a new software-device EP0 SETUP
++-- even while the previous one is pending. Stage it in the existing OUT FIFO
++-- until successful END so a bad CRC cannot overwrite unread data.
++constant SETUP_NBYTES : positive := 8; -- USB 2.0 Sec. 9.3
+ constant FIFO_NBYTES : integer := (USB_DATAWIDTH + RAM_DATAWIDTH) / 8;
+ type t_dma_state_enum is (IDLE,
+                           READ_EPINFO_SKIP,
+@@ -121,6 +126,8 @@ signal epinfo_addr              : std_logic_vector(31 downto 0);
+ signal epinfo_skip_addr         : std_logic_vector(31 downto 0);
+ signal databuffer_addr          : std_logic_vector(31 downto 0);
+ signal setup_not_cleared        : std_logic;
++signal swdev_setup_pending      : boolean;
++signal ep0_blocked              : boolean;
+ signal endpoint_nr_dir          : integer range 0 to C_NBPHYSEP+1; 
+ -- no range constraint violation possible because there is a check in sieint
+ 
+@@ -141,6 +148,15 @@ begin
+   epinfo_req <= sync_sieint_epinfo_req;
+   
+   usbreg_setup_int <= usbreg_setup;
++
++  -- usb_ocp_recovery_post_sync_arb masks the pending bit for new DEV0 SETUPs,
++  -- so they do not take this path. If one did, discarding an OCP-claimed SETUP
++  -- without an SRAM write is valid because Recovery owns it and masks success.
++  swdev_setup_pending <= USB_DATAWIDTH = 64 and sync_swdev_selected = '1' and
++                         sync_sieint_epinfo_setup = '1' and
++                         sync_sieint_epinfo_epnr = "0000" and setup_not_cleared = '1';
++  ep0_blocked <= setup_not_cleared = '1' and sync_sieint_epinfo_epnr = "0000" and
++                 not swdev_setup_pending;
+   
+   dma_skipdev_selected <= skip_dev;
+ 
+@@ -422,9 +438,7 @@ begin
+           else
+             nbytes <= to_integer(unsigned(var_maxpacket(11 downto 0)));
+           end if;
+-          if epinfo_disabled = '1' or epinfo_active = '0'
+-                                   or (setup_not_cleared = '1' and 
+-                                       sync_sieint_epinfo_epnr = "0000") then
++          if epinfo_disabled = '1' or epinfo_active = '0' or ep0_blocked then
+             dma_state <= WAIT_ON_ENDTRANSFER_NO_UPDATE;     
+           elsif epinfo_active = '1' then 
+             if epinfo_addr(3) = '1' then -- IN endpoint
+@@ -773,11 +787,20 @@ begin
+             end loop;
+             var_pointer := var_pointer + USB_DATAWIDTH/8;
+           end if;       
+-          if var_pointer >= RAM_DATAWIDTH/8 then
++          -- Only drain a replacement after END. Before the first grant
++          -- require both the held byte count and the actual beat.
++          if var_pointer >= RAM_DATAWIDTH/8 and not swdev_setup_pending then
+             dma_req   <= '1';
+             dma_write <= '1'; 
+           elsif endtransfer = '1' then
+-            if var_pointer /= 0 then
++            -- Skip the first-beat pointer check on the grant edge: var_pointer
++            -- drains immediately, but word_number reflects it next cycle.
++            if swdev_setup_pending and
++               (sync_sieint_success /= '1' or unsigned(sync_sieint_rx_nbytes) /= SETUP_NBYTES or
++                (word_number = 0 and dma_gnt = '0' and var_pointer /= SETUP_NBYTES)) then
++              var_pointer := 0;
++              dma_state <= IDLE;
++            elsif var_pointer /= 0 then
+               dma_req   <= '1';
+               dma_write <= '1';
+             elsif sync_sieint_success = '1' then
+@@ -1103,10 +1126,7 @@ begin
+   -----------------------------------------------
+   epinfo_sync_valid           <= epinfo_valid;
+    
+-  -- send NAK on control EP until usbreg_setup bit is cleared
+-  epinfo_sync_active          <= '0' when setup_not_cleared = '1' and 
+-                                          sync_sieint_epinfo_epnr = "0000" 
+-                                     else epinfo_active;
++  epinfo_sync_active          <= '0' when ep0_blocked else epinfo_active;
+   epinfo_sync_disabled        <= epinfo_disabled;
+   
+   epinfo_sync_toggle          <= usbreg_epinfo_toggle(endpoint_nr_dir);
+diff --git a/src/usb_hub_composite_device/RTL/STRUCTURE/ip_xxx_3511_hs_mem_compound_structure.a.vhdl b/src/usb_hub_composite_device/RTL/STRUCTURE/ip_xxx_3511_hs_mem_compound_structure.a.vhdl
+index 3dc8b51e..91c5233b 100644
+--- a/src/usb_hub_composite_device/RTL/STRUCTURE/ip_xxx_3511_hs_mem_compound_structure.a.vhdl
++++ b/src/usb_hub_composite_device/RTL/STRUCTURE/ip_xxx_3511_hs_mem_compound_structure.a.vhdl
+@@ -549,6 +549,7 @@ component usb_dma
+         sync_sieint_epinfo_epnr      : in  std_logic_vector(3 downto 0);
+         sync_sieint_epinfo_epdir     : in  std_logic;
+         sync_sieint_epinfo_setup     : in  std_logic;
++        sync_swdev_selected          : in  std_logic;
+         epinfo_sync_valid            : out std_logic;
+         epinfo_sync_active           : out std_logic;
+         epinfo_sync_disabled         : out std_logic;
+@@ -1104,6 +1105,7 @@ signal usbreg_setup_to_decode   : std_logic_vector(C_NBDEV-1 downto 0);
+ signal pie_dev_selected         : integer range 0 to C_NBDEV+1;
+ signal sync_pie_dev_selected    : integer range 0 to C_NBDEV+1;
+ signal sync_pie_dev_selected_slv: std_logic_vector(1 downto 0);
++signal sync_swdev_selected      : std_logic;
+ 
+ 
+ signal dma_ep_list_start        : std_logic_vector(23 downto 0);
+@@ -1813,6 +1815,12 @@ usb_ocp_recovery_post_sync_arb_1 : usb_ocp_recovery_post_sync_arb
+ 
+ sync_pie_dev_selected_slv <=
+   std_logic_vector(to_unsigned(sync_pie_dev_selected, 2));
++-- Indices >= C_NBDEV select software devices DEV0/DEV1, matching the device
++-- test in dma_ahb_selected.
++-- Hardware EP0 devices (indices 0..C_NBDEV-1, including the hub) are excluded:
++-- usb_ep0_handler decodes setup_bytes on SETUP_RECEIVED, not DMA completion,
++-- so deferring their SETUP writes could expose stale bytes.
++sync_swdev_selected <= '1' when sync_pie_dev_selected >= C_NBDEV else '0';
+ 
+ usb_dma_1 : usb_dma
+   generic map (USB_DATAWIDTH        => USBPIE_DATAWIDTH,
+@@ -1834,6 +1842,7 @@ usb_dma_1 : usb_dma
+       sync_sieint_epinfo_epnr       => sync_sieint_epinfo_epnr,
+       sync_sieint_epinfo_epdir      => sync_sieint_epinfo_epdir,
+       sync_sieint_epinfo_setup      => sync_sieint_epinfo_setup,
++      sync_swdev_selected           => sync_swdev_selected,
+        epinfo_sync_valid             => epinfo_sync_valid_d,
+        epinfo_sync_active            => epinfo_sync_active_d,
+        epinfo_sync_disabled          => epinfo_sync_disabled_d,
+@@ -2640,7 +2649,7 @@ usb_app_hw_hub_1 : usb_app_hw_hub
+   utmi_clk_ok_proc : process(utmi_clk, scan_mode, hresetn, sys_utmi_clkin_lock, clock_on)
+   begin
+     if hresetn = '0' or
+-       ((sys_utmi_clkin_lock = '0' or clock_on = '0') and scan_mode = '1') then
++       ((sys_utmi_clkin_lock = '0' or clock_on = '0') and scan_mode = '0') then
+       utmi_clk_not_ok_s  <= '1';
+       utmi_clk_not_ok_ss <= '1';
+     elsif(utmi_clk'event and utmi_clk = '1') then
+diff --git a/systemrdl/usb_combo.rdl b/systemrdl/usb_combo.rdl
+index 03495b2b..1a4211bb 100644
+--- a/systemrdl/usb_combo.rdl
++++ b/systemrdl/usb_combo.rdl
+@@ -31,11 +31,11 @@ addrmap usb_combo #(
+     longint unsigned TOGGLE_REG_READABLE = 1,
+     longint unsigned DEV0_MINOR_REV = 0,
+     longint unsigned DEV0_MAJOR_REV = 2,
+-    // Must match C_HUB_FIFO_SIZE (176..4096 words).
++    // Must match C_HUB_FIFO_SIZE (196..4096 words).
+     longint unsigned HUB_FIFO_WORDS = 196
+ ) {
+     name = "USB Combo AXI Port";
+-    desc = "USB-local map for the Combo AXI subordinate port. DEV0 control/status begins at 0x0000, the 2 KiB Recovery block is at 0x0800, and the rounded HUB aperture begins at 0x1000. Offsets outside these target windows are unmapped and return a bus error.";
++    desc = "USB-local map for the Combo AXI subordinate port. DEV0 control/status occupies 0x0000 to 0x003F, the 2 KiB Recovery block is at 0x0800, and the rounded HUB aperture begins at 0x1000. Offsets outside these target windows are unmapped and return a bus error.";
+ 
+     usbhsd #(
+         .NBPHYSEP(DEV0_NBPHYSEP),
+diff --git a/systemrdl/usb_hub.rdl b/systemrdl/usb_hub.rdl
+index fdcd8507..9e6ef362 100644
+--- a/systemrdl/usb_hub.rdl
++++ b/systemrdl/usb_hub.rdl
+@@ -20,7 +20,7 @@ addrmap usb_hub #(
+     longint unsigned ULPI_SUPPORT = 1
+ ) {
+     name = "USB HUB Descriptor and SETUP Table Storage";
+-    desc = "Bus-visible HUB descriptor and SETUP-response table initialized from C_EP0_ROM. The live EP0 lookup path reads this software-accessible storage, so descriptor and SETUP-table writes affect subsequent USB responses. Word 15 controls HUB selection, connection, and self-powered reporting. While CONTROL.ENABLE and CONTROL.DCON are both one, descriptor and SETUP-table words are write-locked, but CONTROL remains writable so software can disconnect or disable the HUB and release the lock. The synchronized USB_EnableHub input continuously forces ENABLE and DCON to one while asserted. Word addresses at or above FIFO_WORDS within the rounded power-of-two bus aperture read zero and ignore writes while returning an OKAY bus response.";
++    desc = "Bus-visible HUB descriptor and SETUP-response table initialized from C_EP0_ROM. The live EP0 lookup path reads this software-accessible storage, so descriptor and SETUP-table writes affect subsequent USB responses. Word 12 (CONTROL) controls HUB selection, connection, and self-powered reporting. While CONTROL.ENABLE and CONTROL.DCON are both one, descriptor and SETUP-table words are write-locked, but CONTROL, LPM, and ULPIDEBUG remain writable so software can disconnect or disable the HUB and release the lock. The synchronized USB_EnableHub input continuously forces ENABLE and DCON to one while asserted. Word addresses at or above FIFO_WORDS within the rounded power-of-two bus aperture read zero and ignore writes while returning an OKAY bus response.";
+ 
+     external mem {
+         desc = "Software-readable and writable live table words 0 through 11. Reset restores the corresponding C_EP0_ROM words. Writes affect subsequent EP0 descriptor or SETUP responses and are ignored while CONTROL.ENABLE and CONTROL.DCON are both set.";
+@@ -30,7 +30,7 @@ addrmap usb_hub #(
+     } DESCRIPTOR_LOW @ 0x00;
+ 
+     reg {
+-        desc = "Controls selection of HUB mode, the upstream connection request, and self-powered reporting. CONTROL is always software-writable. Other implemented table words are write-locked while ENABLE and DCON are both one; clearing either field releases that lock unless USB_EnableHub remains asserted.";
++        desc = "Controls selection of HUB mode, the upstream connection request, and self-powered reporting. CONTROL, LPM, and ULPIDEBUG are always software-writable. Other implemented table words are write-locked while ENABLE and DCON are both one; clearing either field releases that lock unless USB_EnableHub remains asserted.";
+         field {
+             sw = rw;
+             hw = rw;
+@@ -65,7 +65,7 @@ addrmap usb_hub #(
+             hw = rw;
+             hwset = true;
+             precedence = hw;
+-            desc = "Requests connection of the HUB device to the upstream USB bus. The effective HUB connection is DCON qualified by synchronized debounced VBUS and is selected upstream when ENABLE is one. The synchronized USB_EnableHub input continuously forces this field and ENABLE to one while asserted. This field remains software-writable while the table lock is active.";
++            desc = "Requests connection of the HUB device to the upstream USB bus. The effective HUB connection is DCON and (synchronized debounced VBUS or FORCE_VBUS) and is selected upstream when ENABLE is one. The synchronized USB_EnableHub input continuously forces this field and ENABLE to one while asserted. This field remains software-writable while the table lock is active.";
+         } DCON[16:16] = 0;
+         field {
+             sw = rw;
+@@ -109,18 +109,16 @@ addrmap usb_hub #(
+     } CONTROL @ 0x30;
+ 
+     reg {
+-        desc = "Controls the response to the LPM L1 token when received by the hub. The BESL_SW value is the time it takes for the system to wakeup. The BESL value received in the LPM token is stored in the BESL_HW field. If the BESL_HW value is smaller than the BESL_SW value, a NYET is returned as response to an LPM L1 token";
++        desc = "Controls the response to the LPM L1 token when received by the hub. The BESL_SW value is the time it takes for the system to wakeup. The BESL value received in the LPM token is stored in the BESL_HW field. If the BESL_HW value is smaller than the BESL_SW value, a NYET is returned as response to an LPM L1 token. A NYET is also returned while the HUB interrupt IN endpoint has data pending.";
+         field {
+-            sw = rw;
+-            hw = rw;
+-            hwset = true;
+-            precedence = hw;
+-            desc = "Set to one to select the HUB as the upstream USB device and enable HUB-specific device and port routing. When zero, the upstream connection path uses Device 0 instead. The synchronized USB_EnableHub input continuously forces this field and DCON to one while asserted. This field remains software-writable while the table lock is active.";
+-        } BESL_HW[3:0] = 0;
++            sw = r;
++            hw = w;
++            desc = "BESL value from the last received LPM token. Software writes have no effect.";
++        } BESL_HW[3:0];
+         field {
+             sw = rw;
+-            hw = na;
+-            desc = "The hub logic uses the value programmed in this field to check if the LPM L1 token can be acknowledged (BESL_HW > BESL_SW), or if a NYET response needs to be sent (BESL_HW < BESL_SW)";
++            hw = r;
++            desc = "The hub logic uses the value programmed in this field to check if the LPM L1 token can be acknowledged (BESL_HW >= BESL_SW), or if a NYET response needs to be sent (BESL_HW < BESL_SW)";
+         } BESL_SW[7:4] = 0;
+         field {
+             sw = rw;
+@@ -129,6 +127,15 @@ addrmap usb_hub #(
+         } RESERVED_HIGH[31:8] = 0;
+     } LPM @ 0x34;
+ 
++    reg {
++        desc = "Software-readable and writable live table word 14. Reset restores the corresponding C_EP0_ROM word. Writes are ignored while CONTROL.ENABLE and CONTROL.DCON are both set.";
++        field {
++            sw = rw;
++            hw = na;
++            desc = "Table word data.";
++        } DATA[31:0] = 0;
++    } DESCRIPTOR_MID @ 0x38;
++
+     reg ulpidebug_t {
+         desc = "Provides software access to UTMI+ vendor signals or ULPI PHY registers.";
+         field {
+@@ -136,31 +143,32 @@ addrmap usb_hub #(
+             desc = "In ULPI mode, the low nibble of the PHY register address. In UTMI+ mode, drives VControl.";
+         } PHY_ADDR[3:0] = 4'h0;
+         field {
+-            sw = ULPI_SUPPORT ? rw : r;
+-            hw = ULPI_SUPPORT ? r : na;
+-            desc = "Upper nibble of the ULPI PHY register address. Without ULPI support, reads zero and ignores writes.";
++            sw = rw; hw = r;
++            desc = "Upper nibble of the ULPI PHY register address.";
+         } PHY_ADDR_HIGH[7:4] = 4'h0;
+         field {
+-            sw = ULPI_SUPPORT ? rw : r;
+-            hw = ULPI_SUPPORT ? r : na;
+-            desc = "Provides write data for a ULPI PHY-register transaction. Without ULPI support, reads zero and ignores writes.";
++            sw = rw; hw = r;
++            desc = "Provides write data for a ULPI PHY-register transaction.";
+         } PHY_WDATA[15:8] = 8'h0;
+         field {
+             sw = rw; hw = w; precedence = hw;
+             desc = "Reports ULPI PHY-register read data or the UTMI+ VStatus value.";
+         } PHY_RDATA[23:16] = 8'h0;
+         field {
+-            sw = ULPI_SUPPORT ? rw : r;
+-            hw = ULPI_SUPPORT ? r : na;
+-            desc = "Selects a ULPI write when set and a ULPI read when clear. Without ULPI support, reads zero and ignores writes.";
++            sw = rw; hw = r;
++            desc = "Selects a ULPI write when set and a ULPI read when clear.";
+         } PHY_RW[24:24] = 1'h0;
+         field {
+             sw = rw; hw = rw; precedence = hw;
+             desc = "Software writes this bit to one to start a read or write operation. Hardware clears it when the PHY transaction completes.";
+         } PHY_ACCESS[25:25] = 1'h0;
++        field {
++            sw = rw; hw = na;
++            desc = "Stored and read back by the register interface but unused by HUB logic. Software should write zero.";
++        } RESERVED[30:26] = 0;
+         field {
+             sw = (ULPI_SUPPORT && UTMI_SUPPORT) ? rw : r; hw = r;
+-            desc = "Selects the PHY interface when both UTMI+ and ULPI are supported. With only one interface, this field reports the fixed mode and ignores writes.";
++            desc = "Selects the PHY interface: 0 selects UTMI+ and 1 selects ULPI. Writable only when both UTMI+ and ULPI are supported. With only one interface, this field reports the fixed mode and ignores writes.";
+         } PHY_MODE[31:31] = (ULPI_SUPPORT && !UTMI_SUPPORT) ? 1 : 0;
+     };
+     ulpidebug_t ULPIDEBUG @ 0x3c;
+diff --git a/systemrdl/usb_ocp_recovery_reg.rdl b/systemrdl/usb_ocp_recovery_reg.rdl
+index 797c35e3..f4b7418e 100644
+--- a/systemrdl/usb_ocp_recovery_reg.rdl
++++ b/systemrdl/usb_ocp_recovery_reg.rdl
+@@ -21,7 +21,7 @@
+ 
+ addrmap usb_ocp_recovery_reg {
+     name = "USB OCP Recovery";
+-    desc = "USB transport OCP Secure Firmware Recovery v1.1 register aperture. OCP command fields follow OCP Recovery v1.1 Sec 9.2 command summaries, with USB-specific live-status behaviors aligned to usb_ocp_recovery_reg.sv and usb_ocp_recovery_cms_fifo.sv.";
++    desc = "USB transport OCP Secure Firmware Recovery v1.1 register aperture. OCP command fields follow OCP Recovery v1.1 Sec 9.2 command summaries, with USB-specific live-status behaviors aligned to usb_ocp_recovery_reg.sv and usb_ocp_recovery_cms_fifo.sv. Firmware accesses to offsets with no register read zero, ignore writes, and return OKAY.";
+     default regwidth = 32;
+     default hw = na;
+     signal {activelow; async;} rst_ni;
+@@ -85,7 +85,7 @@ addrmap usb_ocp_recovery_reg {
+         // ----------------------------------------------------------------
+         field {
+             name = "Identification";
+-            desc = "AGENT_CAPS bit 0: Identification (DEVICE_ID structure). OCP Recovery v1.1 Sec 9.2 PROT_CAP. Reset 0 so firmware can initialize DEVICE_ID before advertising it. Firmware-configurable (sw=rw); the USB host is RO because USB commands use the dedicated hardware endpoint, where a host write raises PROTOCOL_ERROR (Sec 9.1).";
++            desc = "AGENT_CAPS bit 0: Identification (DEVICE_ID structure). OCP Recovery v1.1 Sec 9.2 PROT_CAP. Reset 0 so firmware can initialize DEVICE_ID before advertising it. When 0, the USB DEVICE_ID command is unsupported. Firmware-configurable (sw=rw); the USB host is RO because USB commands use the dedicated hardware endpoint, where a host write raises PROTOCOL_ERROR (Sec 9.1).";
+             sw = rw;
+             hw = r;
+             reset = 1'b0;
+@@ -99,7 +99,7 @@ addrmap usb_ocp_recovery_reg {
+         } AGENT_CAPS_FORCED_RECOVERY[17:17];
+         field {
+             name = "Management Reset";
+-            desc = "AGENT_CAPS bit 2: Mgmt reset (from RESET). OCP Recovery v1.1 Sec 9.2 PROT_CAP. Not supported; reset 0. Firmware-configurable (sw=rw); host writes raise PROTOCOL_ERROR.";
++            desc = "AGENT_CAPS bit 2: Mgmt reset (from RESET). OCP Recovery v1.1 Sec 9.2 PROT_CAP. Not supported; reset 0. When 0, a USB DEVICE_RESET.RESET_CTRL value of management reset is an unsupported parameter. Firmware-configurable (sw=rw); host writes raise PROTOCOL_ERROR.";
+             sw = rw;
+             hw = r;
+             reset = 1'b0;
+@@ -127,7 +127,7 @@ addrmap usb_ocp_recovery_reg {
+         } AGENT_CAPS_RECOVERY_MEM_ACCESS[21:21];
+         field {
+             name = "Local C-image Support";
+-            desc = "AGENT_CAPS bit 6: Local C-image support. OCP Recovery v1.1 Sec 9.2 PROT_CAP. Not supported; reset 0. Firmware-configurable (sw=rw); host writes raise PROTOCOL_ERROR.";
++            desc = "AGENT_CAPS bit 6: Local C-image support. OCP Recovery v1.1 Sec 9.2 PROT_CAP. Not supported; reset 0. When 0, a USB RECOVERY_CTRL.REC_IMG_SEL value of 2 is an unsupported parameter. Firmware-configurable (sw=rw); host writes raise PROTOCOL_ERROR.";
+             sw = rw;
+             hw = r;
+             reset = 1'b0;
+@@ -155,7 +155,7 @@ addrmap usb_ocp_recovery_reg {
+         } AGENT_CAPS_HARDWARE_STATUS[25:25];
+         field {
+             name = "Vendor Command";
+-            desc = "AGENT_CAPS bit 10: Vendor command (VENDOR). OCP Recovery v1.1 Sec 9.2 PROT_CAP. Reset 0. Firmware-configurable (sw=rw); host writes raise PROTOCOL_ERROR.";
++            desc = "AGENT_CAPS bit 10: Vendor command (VENDOR). OCP Recovery v1.1 Sec 9.2 PROT_CAP. Reset 0. When 0, the USB VENDOR command is unsupported. Firmware-configurable (sw=rw); host writes raise PROTOCOL_ERROR.";
+             sw = rw;
+             hw = r;
+             reset = 1'b0;
+@@ -188,7 +188,7 @@ addrmap usb_ocp_recovery_reg {
+         desc = "PROT_CAP bytes 12-15. OCP Recovery v1.1 Sec 9.2 PROT_CAP.";
+         field {
+             name = "Total number of CMS regions";
+-            desc = "Byte 12 reports the number of component memory spaces. Defaults to advertise one CMS region: direct CMS-memory window (INDIRECT_CTRL/STATUS/DATA) is unsupported; only the FIFO-backed CMS region is available (OCP Recovery v1.1 Sec 9.2 PROT_CAP; this count includes logging, code and vendor regions). Firmware-configurable (sw=rw), reset default 1; the USB host is RO -- a host write to PROT_CAP raises PROTOCOL_ERROR (Sec 9.1).";
++            desc = "Byte 12 reports the number of component memory spaces. Defaults to advertise one CMS region: direct CMS-memory window (INDIRECT_CTRL/STATUS/DATA) is unsupported; only the FIFO-backed CMS region is available (OCP Recovery v1.1 Sec 9.2 PROT_CAP; this count includes logging, code and vendor regions). A CMS value at or above this count is an unsupported RECOVERY_CTRL parameter and makes INDIRECT_FIFO_STATUS.REGION_TYPE report 0x07. Firmware-configurable (sw=rw), reset default 1; the USB host is RO -- a host write to PROT_CAP raises PROTOCOL_ERROR (Sec 9.1).";
+             sw = rw;
+             hw = r;
+             reset = 8'h01;
+@@ -209,7 +209,7 @@ addrmap usb_ocp_recovery_reg {
+         } HEARTBEAT_PERIOD[23:16];
+         field {
+             name = "Reserved";
+-            desc = "Byte 15 is reserved. OCP Recovery v1.1 Sec 9.2 PROT_CAP. Static read-only constant (sw=r; hw=na).";
++            desc = "Byte 15 is reserved and reads zero. The 15-byte USB PROT_CAP response does not include it. OCP Recovery v1.1 Sec 9.2 PROT_CAP.";
+             sw = r;
+             hw = r;
+             reset = 8'h00;
+@@ -303,7 +303,7 @@ addrmap usb_ocp_recovery_reg {
+         } DATA_23_20[31:0];
+     } DEVICE_ID_5;
+ 
+-    // DEVICE_STATUS command (cmd 0x24, bytes 0-63 in this USB implementation).
++    // DEVICE_STATUS command (cmd 0x24). The USB response is 7 bytes; USB reads of bytes 8-63 return zero.
+     reg {
+         name = "Device Status 0";
+         desc = "DEVICE_STATUS bytes 0-3. OCP Recovery v1.1 Sec 9.2 DEVICE_STATUS. The USB Recovery Agent read-clear action for PROTOCOL_ERROR is generated by the control-transfer decoder only after a completed USB read; internal firmware reads are non-destructive.";
+@@ -343,7 +343,7 @@ addrmap usb_ocp_recovery_reg {
+         } HEARTBEAT[15:0];
+         field {
+             name = "Vendor status length";
+-            desc = "Byte 6 reports the vendor status payload length. OCP Recovery v1.1 Sec 9.2 DEVICE_STATUS.";
++            desc = "Byte 6 reports the vendor status payload length. This implementation ties the hardware input to zero. OCP Recovery v1.1 Sec 9.2 DEVICE_STATUS.";
+             sw = r;
+             hw = w;
+             we = false;
+@@ -351,7 +351,7 @@ addrmap usb_ocp_recovery_reg {
+         } VENDOR_STATUS_LENGTH[23:16];
+         field {
+             name = "Vendor status byte 0";
+-            desc = "Byte 7 is the first byte of VENDOR_STATUS. OCP Recovery v1.1 Sec 9.2 DEVICE_STATUS.";
++            desc = "Byte 7 is the first byte of VENDOR_STATUS. This implementation ties the hardware input to zero, and the 7-byte USB response does not include this byte. OCP Recovery v1.1 Sec 9.2 DEVICE_STATUS.";
+             sw = r;
+             hw = w;
+             we = false;
+@@ -362,10 +362,10 @@ addrmap usb_ocp_recovery_reg {
+     // DEVICE_RESET, RECOVERY_CTRL, RECOVERY_STATUS, and HW_STATUS commands.
+     reg {
+         name = "Reset control";
+-        desc = "DEVICE_RESET bytes 0-2 plus one pad byte. OCP Recovery v1.1 Sec 9.2 DEVICE_RESET. Firmware accesses the fields through cpuif; USB Recovery Agent writes use the hardware interface. Recovery FSM actions are qualified by the USB hardware write path, not by the firmware cpuif write.";
++        desc = "DEVICE_RESET bytes 0-2 plus one pad byte. OCP Recovery v1.1 Sec 9.2 DEVICE_RESET. Firmware accesses the fields through cpuif; USB Recovery Agent writes use the hardware interface. The block only stores these fields; firmware must read them and act.";
+         field {
+             name = "Device Reset Control";
+-            desc = "Byte 0 requests device reset or management reset. The USB Recovery Agent writes the request value. Firmware writes one to clear each asserted bit; writing zero leaves the bit unchanged.";
++            desc = "Byte 0 requests device reset or management reset. The USB Recovery Agent writes the request value. Values not allowed by PROT_CAP.AGENT_CAPS still commit before UNSUPPORTED_PARAMETER and STATUS STALL. Firmware writes one to clear each asserted bit; writing zero leaves the bit unchanged.";
+             sw = rw;
+             onwrite = woclr;
+             hw = rw;
+@@ -374,7 +374,7 @@ addrmap usb_ocp_recovery_reg {
+         } RESET_CTRL[7:0];
+         field {
+             name = "Forced Recovery";
+-            desc = "Byte 1 controls forced recovery or flashless boot on the next platform reset (0xE = enter flashless boot mode, 0xF = enter recovery mode). OCP Recovery v1.1 Sec 9.2 DEVICE_RESET.";
++            desc = "Byte 1 controls forced recovery or flashless boot on the next platform reset (0xE = enter flashless boot mode, 0xF = enter recovery mode). Values not allowed by PROT_CAP.AGENT_CAPS still commit before UNSUPPORTED_PARAMETER and STATUS STALL. OCP Recovery v1.1 Sec 9.2 DEVICE_RESET.";
+             sw = rw;
+             hw = rw;
+             we = true;
+@@ -402,7 +402,7 @@ addrmap usb_ocp_recovery_reg {
+         desc = "RECOVERY_CTRL bytes 0-2 plus one pad byte. OCP Recovery v1.1 Sec 9.2 RECOVERY_CTRL. Firmware accesses the fields through cpuif; USB Recovery Agent writes use the hardware interface.";
+         field {
+             name = "Component Memory Space";
+-            desc = "Byte 0 selects the component memory space containing the recovery image. USB Recovery Agent writes use the hardware interface. OCP Recovery v1.1 Sec 9.2 RECOVERY_CTRL.";
++            desc = "Byte 0 selects the component memory space containing the recovery image. USB Recovery Agent writes use the hardware interface. When REC_IMG_SEL is 1, a value at or above PROT_CAP.NUM_OF_CMS_REGIONS still commits before UNSUPPORTED_PARAMETER and STATUS STALL. OCP Recovery v1.1 Sec 9.2 RECOVERY_CTRL.";
+             sw = rw;
+             hw = rw;
+             we = true;
+@@ -410,7 +410,7 @@ addrmap usb_ocp_recovery_reg {
+         } CMS[7:0];
+         field {
+             name = "Recovery Image Selection";
+-            desc = "Byte 1 selects memory-window or device-stored recovery image source. USB Recovery Agent writes use the hardware interface. OCP Recovery v1.1 Sec 9.2 RECOVERY_CTRL.";
++            desc = "Byte 1 selects memory-window or device-stored recovery image source. USB Recovery Agent writes use the hardware interface. Legal values are 0, 1, and 2 (2 only with PROT_CAP.AGENT_CAPS_LOCAL_C_IMAGE). Other values still commit before UNSUPPORTED_PARAMETER and STATUS STALL. OCP Recovery v1.1 Sec 9.2 RECOVERY_CTRL.";
+             sw = rw;
+             hw = rw;
+             we = true;
+@@ -418,7 +418,7 @@ addrmap usb_ocp_recovery_reg {
+         } REC_IMG_SEL[15:8];
+         field {
+             name = "Activate Recovery Image";
+-            desc = "Byte 2 requests activation of the selected recovery image. The USB Recovery Agent writes 0x0F to request activation. Firmware writes one to clear each asserted bit; writing zero leaves the bit unchanged. OCP Recovery v1.1 Sec 9.2 RECOVERY_CTRL.";
++            desc = "Byte 2 requests activation of the selected recovery image. The USB Recovery Agent writes 0x0F to request activation. Values other than 0x00 and 0x0F still commit before UNSUPPORTED_PARAMETER and STATUS STALL. The recovery_image_activated output is one while this field is 0x0F. Firmware writes one to clear each asserted bit; writing zero leaves the bit unchanged. OCP Recovery v1.1 Sec 9.2 RECOVERY_CTRL.";
+             sw = rw;
+             onwrite = woclr;
+             hw = rw;
+@@ -525,7 +525,7 @@ addrmap usb_ocp_recovery_reg {
+     // INDIRECT_FIFO_CTRL, INDIRECT_FIFO_STATUS, INDIRECT_FIFO_DATA, and VENDOR commands.
+     reg {
+         name = "Indirect FIFO Control 0";
+-        desc = "INDIRECT_FIFO_CTRL_0: CMS (byte 0), RESET (byte 1), reserved (bytes 2-3). The live owner of these fields is usb_ocp_recovery_cms_fifo.sv: it captures the host write on the FIFO command path and continuously drives this regblock copy (hw=w), so the regblock is the single read-back source (sw=r). This removes the prior duplication where the regblock held an independent sw=rw copy that the FIFO transport bypassed. OCP Recovery v1.1 Sec 9.2 INDIRECT_FIFO_CTRL command summary.";
++        desc = "INDIRECT_FIFO_CTRL_0: CMS (byte 0), RESET (byte 1), reserved (bytes 2-3). The live owner of these fields is usb_ocp_recovery_cms_fifo.sv: it captures USB and firmware writes and continuously drives this regblock read-back copy (hw=w). In the USB command, bytes 2-5 are IMAGE_SIZE; firmware accesses IMAGE_SIZE through INDIRECT_FIFO_CTRL_1. OCP Recovery v1.1 Sec 9.2 INDIRECT_FIFO_CTRL command summary.";
+         field {
+             name = "Component Memory Space";
+             desc = "Byte 0 selects the FIFO-backed component memory space. Firmware accesses route through cpuif, while usb_ocp_recovery_cms_fifo.sv remains the live owner and mirrors the committed state back through hw=w. OCP Recovery v1.1 Sec 9.2 INDIRECT_FIFO_CTRL command summary.";
+@@ -554,7 +554,7 @@ addrmap usb_ocp_recovery_reg {
+ 
+     reg {
+         name = "Indirect FIFO Control 1";
+-        desc = "INDIRECT_FIFO_CTRL_1: full 32-bit IMAGE_SIZE (image size to load, in 4-byte/DWORD units). The live owner is usb_ocp_recovery_cms_fifo.sv, which captures IMAGE_SIZE from the host FIFO command write and continuously drives this regblock copy (hw=w); the regblock is the single read-back source (sw=r). OCP Recovery v1.1 Sec 9.2 INDIRECT_FIFO_CTRL command summary.";
++        desc = "INDIRECT_FIFO_CTRL_1: full 32-bit IMAGE_SIZE (image size to load, in 4-byte/DWORD units). The live owner is usb_ocp_recovery_cms_fifo.sv, which captures IMAGE_SIZE from USB and firmware writes and continuously drives this regblock read-back copy (hw=w). OCP Recovery v1.1 Sec 9.2 INDIRECT_FIFO_CTRL command summary.";
+         field {
+             name = "Image Size";
+             desc = "Image size to load, in 4-byte (DWORD) units. Full 32-bit IMAGE_SIZE. Firmware accesses route through cpuif, while usb_ocp_recovery_cms_fifo.sv remains the live owner and mirrors the committed state back through hw=w.";
+@@ -596,7 +596,7 @@ addrmap usb_ocp_recovery_reg {
+         } RESERVED_7_2[7:2];
+         field {
+             name = "Region type";
+-            desc = "Byte 1 reports the selected FIFO region type. The current USB implementation returns 0x00 for code space. OCP Recovery v1.1 Sec 9.2 INDIRECT_FIFO_STATUS command summary and usb_ocp_recovery_cms_fifo.sv.";
++            desc = "Byte 1 reports the selected FIFO region type: 0x00 (code space) when INDIRECT_FIFO_CTRL_0.CMS is less than PROT_CAP.NUM_OF_CMS_REGIONS, else 0x07 (unsupported). OCP Recovery v1.1 Sec 9.2 INDIRECT_FIFO_STATUS command summary and usb_ocp_recovery_cms_fifo.sv.";
+             sw = r;
+             hw = w;
+             we = false;
+@@ -645,12 +645,12 @@ addrmap usb_ocp_recovery_reg {
+         desc = "INDIRECT_FIFO_STATUS bytes 12-15. OCP Recovery v1.1 Sec 9.2 INDIRECT_FIFO_STATUS command summary.";
+         field {
+             name = "FIFO size";
+-            desc = "Bytes 12-15 report FIFO_SIZE in 4-byte units. OCP Recovery v1.1 Sec 9.2 INDIRECT_FIFO_STATUS command summary.";
++            desc = "Bytes 12-15 report FIFO_SIZE in 4-byte units. Hardware drives the constant 64. OCP Recovery v1.1 Sec 9.2 INDIRECT_FIFO_STATUS command summary.";
+             sw = r;
+             hw = w;
+             we = false;
+             swacc = true;
+-            reset = 32'h00000000;
++            reset = 32'h00000040;
+         } FIFO_SIZE[31:0];
+     } INDIRECT_FIFO_STATUS_3;
+ 
+@@ -659,18 +659,18 @@ addrmap usb_ocp_recovery_reg {
+         desc = "INDIRECT_FIFO_STATUS bytes 16-19. OCP Recovery v1.1 Sec 9.2 INDIRECT_FIFO_STATUS command summary.";
+         field {
+             name = "Max transfer size";
+-            desc = "Bytes 16-19 report MAX_TRANSFER_SIZE in 4-byte units. OCP Recovery v1.1 Sec 9.2 INDIRECT_FIFO_STATUS command summary.";
++            desc = "Bytes 16-19 report MAX_TRANSFER_SIZE in 4-byte units. Hardware drives the constant 64. OCP Recovery v1.1 Sec 9.2 INDIRECT_FIFO_STATUS command summary.";
+             sw = r;
+             hw = w;
+             we = false;
+             swacc = true;
+-            reset = 32'h00000000;
++            reset = 32'h00000040;
+         } MAX_TRANSFER_SIZE[31:0];
+     } INDIRECT_FIFO_STATUS_4;
+ 
+     reg {
+         name = "Indirect FIFO Data";
+-        desc = "INDIRECT_FIFO_DATA live FIFO head. OCP Recovery v1.1 Sec 9.2 INDIRECT_FIFO_DATA command summary. USB Recovery Agent writes bypass this CPU register endpoint and enter usb_ocp_recovery_cms_fifo directly. Firmware reads return the current FIFO head and pop exactly one valid entry.";
++        desc = "INDIRECT_FIFO_DATA live FIFO head. OCP Recovery v1.1 Sec 9.2 INDIRECT_FIFO_DATA command summary. USB Recovery Agent writes bypass this CPU register endpoint and enter usb_ocp_recovery_cms_fifo directly. Firmware reads return the current FIFO head and pop exactly one valid entry. A firmware read waits until the FIFO is full or the last image DWORD is pushed. Firmware accesses to 0x48-0x68 also wait while USB owns the FIFO. Firmware writes are ignored.";
+         field {
+             name = "FIFO data";
+             desc = "Live current FIFO-head DWORD. Software reads use hwif next directly with no generated payload storage. swacc is the accepted firmware read event used to pop one FIFO word. OCP Recovery v1.1 Sec 9.2 INDIRECT_FIFO_DATA command summary.";
+@@ -703,7 +703,7 @@ addrmap usb_ocp_recovery_reg {
+     } VENDOR @ 0x100;
+ 
+     // Caliptra-specific registers, placed above the OCP Recovery command
+-    // aperture (the highest OCP command, VENDOR, ends at 0x1A7).  These are
++    // aperture (the highest OCP command, VENDOR, ends at 0x103).  These are
+     // NOT OCP Recovery commands: they carry no OCP wValue and are reached only
+     // via the firmware/AXI (EXT) sub-decoder path, never the USB host command
+     // decode, so they cannot perturb any spec-defined OCP command.
+@@ -761,7 +761,7 @@ addrmap usb_ocp_recovery_reg {
+         } REGION_RESET[0:0];
+         field {
+             name = "Overflow sticky status";
+-            desc = "Sticky: set on a genuine FIFO-full overflow drop while the image is still incomplete. Driven by usb_ocp_recovery_cms_fifo.sv overflow_q.";
++            desc = "Sticky: set on a genuine FIFO-full overflow drop while the image is still incomplete. Cleared by INDIRECT_FIFO_CTRL.RESET, bus/port reset, disconnect, and core reset. Driven by usb_ocp_recovery_cms_fifo.sv overflow_q.";
+             sw = r;
+             hw = w;
+             we = false;
+@@ -769,7 +769,7 @@ addrmap usb_ocp_recovery_reg {
+         } OVERFLOW[1:1];
+         field {
+             name = "Image done sticky status";
+-            desc = "Sticky: set when the pushed DWORD count reaches the programmed image size. Driven by usb_ocp_recovery_cms_fifo.sv image_done_q.";
++            desc = "Sticky: set when the pushed DWORD count reaches the programmed image size. Cleared by INDIRECT_FIFO_CTRL.RESET, bus/port reset, disconnect, and core reset. Driven by usb_ocp_recovery_cms_fifo.sv image_done_q.";
+             sw = r;
+             hw = w;
+             we = false;
+@@ -831,7 +831,7 @@ addrmap usb_ocp_recovery_reg {
+ 
+     reg {
+         name = "Window size pad";
+-        desc = "Padding register used only to force the elaborated usb_ocp_recovery addrmap size to a natural 2 KiB window ending at offset 0x7FC. The register block occupies the upper 2 KiB (offset 0x800-0xFFF) of the shared 4 KiB USB device subordinate window; usbhsd owns the lower 2 KiB (offset 0x000-0x7FF).";
++        desc = "Padding register used only to force the elaborated usb_ocp_recovery addrmap size to a natural 2 KiB window ending at offset 0x7FC. The register block occupies Combo offsets 0x800-0xFFF. DEV0 CSR occupies 0x000-0x03F; Combo offsets 0x040-0x7FF return a bus error.";
+         field {
+             name = "Reserved pad";
+             desc = "Not part of the OCP Recovery register set. This filler forces a 2 KiB elaborated addrmap for the SoC AHB sub-decoder window.";
+diff --git a/systemrdl/usbhsd.rdl b/systemrdl/usbhsd.rdl
+index 355da98c..85c3bd68 100644
+--- a/systemrdl/usbhsd.rdl
++++ b/systemrdl/usbhsd.rdl
+@@ -32,14 +32,14 @@ addrmap usbhsd #(
+     longint unsigned MAJOR_REV = 2
+ ) {
+     name = "USB Device Control and Status Registers";
+-    desc = "Parameterizable device-mode register map implemented by usb_reg_if and used by each compound USB device instance.";
++    desc = "Parameterizable device-mode register map implemented by usb_reg_if and used by each compound USB device instance. Offsets 0x38 and 0x3C read zero and ignore writes.";
+     default hw = na;
+ 
+     reg devcmdstat_t {
+         desc = "Controls device operation and reports connection, suspend, reset, speed, VBUS, and PHY-test status.";
+         field {
+             sw = rw; hw = rw; precedence = hw;
+-            desc = "USB device address. Software writes update a pending address used during SET_ADDRESS processing; software reads return the committed address. Hardware commits the pending address when the SET_ADDRESS status stage completes.";
++            desc = "USB device address. Software writes update a pending address; software reads return the committed address. The device accepts tokens to either address. When a SETUP transaction to this device completes successfully, hardware loads its token address into both addresses. A failed SETUP transaction changes neither address. A bus reset clears both addresses.";
+         } DEV_ADDR[6:0] = 7'h0;
+         field {
+             sw = rw; hw = r;
+@@ -103,15 +103,15 @@ addrmap usbhsd #(
+         } Speed[23:22];
+         field {
+             sw = rw; hw = rw; onwrite = woclr; precedence = hw;
+-            desc = "Device status - connect change.";
++            desc = "Device status - connect change. Hardware sets this bit and DEV_INT when the effective connection, DCON and (VBUS_DEBOUNCED or FORCE_VBUS), changes from one to zero.";
+         } DCON_C[24:24] = 1'h0;
+         field {
+             sw = rw; hw = rw; onwrite = woclr; precedence = hw;
+-            desc = "Device status - suspend change.";
++            desc = "Device status - suspend change. Hardware sets this bit and DEV_INT when DSUS or LPM_SUS changes.";
+         } DSUS_C[25:25] = 1'h0;
+         field {
+             sw = rw; hw = rw; onwrite = woclr; precedence = hw;
+-            desc = "Device status - reset change.";
++            desc = "Device status - reset change. Hardware sets this bit and DEV_INT on a bus reset while the effective connection is active.";
+         } DRES_C[26:26] = 1'h0;
+         field {
+             sw = r; hw = w;
+@@ -176,7 +176,7 @@ addrmap usbhsd #(
+     databufstart_t DATABUFSTART @ 0x0c;
+ 
+     reg lpm_t {
+-        desc = "Controls Link Power Management response behavior and VBUS signaling, and reports OTG status.";
++        desc = "Controls the Link Power Management response. The device returns NYET to an LPM token when HIRD_SW is greater than HIRD_HW or DATA_PENDING is one.";
+         field {
+             sw = r; hw = w;
+             desc = "Host Initiated Resume Duration - HW.";
+@@ -227,7 +227,7 @@ addrmap usbhsd #(
+         field {
+             sw = (SINGLE_BUFFER_SUPPORTED && DOUBLE_BUFFER_SUPPORTED) ? rw : r;
+             hw = (SINGLE_BUFFER_SUPPORTED && DOUBLE_BUFFER_SUPPORTED) ? r : na;
+-            desc = "Buffer usage: This register has one bit per physical endpoint. It is writable only when both single- and double-buffer modes are supported; double-buffer-only implementations read one and other fixed-mode implementations read zero.";
++            desc = "Buffer usage: This register has one bit per physical endpoint. One selects double buffering and zero selects single buffering. It is writable only when both single- and double-buffer modes are supported; double-buffer-only implementations read one and other fixed-mode implementations read zero.";
+             ispresent = NBPHYSEP > 0;
+         } BUF_SB[(NBPHYSEP > 0 ? NBPHYSEP + 1 : 2):2] = (DOUBLE_BUFFER_SUPPORTED && !SINGLE_BUFFER_SUPPORTED) ?
+             ((1 << NBPHYSEP) - 1) : 0;
+diff --git a/tools/cdc/README.md b/tools/cdc/README.md
+new file mode 100644
+index 00000000..c26292d4
+--- /dev/null
++++ b/tools/cdc/README.md
+@@ -0,0 +1,24 @@
++# USB Questa CDC Constraints and Waivers
++
++Questa CDC collateral for `ip_xxx_3511_hs_mem_compound_wrapper`
++(`src/integration/rtl/`). Tool: Questa CDC 2025.1_1.
++
++The constraints reflect the `caliptra_ss_top` integration (for example the
++`sys_donotwakeup_n`, `sys_dev_wakeup_n`, `USB_EnableHub` and `USB_self_powered`
++tie-offs). They are not a generic all-configurations USB IP setup.
++
++## Files
++
++| File | Loaded for | Purpose |
++|---|---|---|
++| `usb.constraints.tcl` | UTMI and ULPI | Clocks, resets, port domains, integration tie-offs, scan-mode constants, receive-enable specifications and `-stable` assumptions. |
++| `usb.waivers.tcl` | UTMI and ULPI | Reviewed reconvergence crossings shared by both PHY modes. |
++| `usb_utmi_mode.sdc` | UTMI only | Selects the steady-state UTMI PHY clock. |
++| `usb_utmi.waivers.tcl` | UTMI only | Reviewed crossings specific to fixed UTMI mode. |
++| `usb_ulpi_mode.sdc` | ULPI only | Selects the steady-state ULPI PHY clock. |
++| `usb_ulpi.waivers.tcl` | ULPI only | Reviewed crossings specific to fixed ULPI mode (asynchronous wake, HIRD readback). |
++
++For a UTMI run, load `usb.constraints.tcl`, `usb.waivers.tcl` and
++`usb_utmi.waivers.tcl` as CDC Tcl files and `usb_utmi_mode.sdc` as the SDC.
++For a ULPI run, use the `usb_ulpi_*` files instead. Neither mode checks a live
++PHY-mode switch.
+diff --git a/tools/cdc/usb.constraints.tcl b/tools/cdc/usb.constraints.tcl
+new file mode 100644
+index 00000000..eaff3b41
+--- /dev/null
++++ b/tools/cdc/usb.constraints.tcl
+@@ -0,0 +1,305 @@
++# SPDX-License-Identifier: Apache-2.0
++#
++# Licensed under the Apache License, Version 2.0 (the "License");
++# you may not use this file except in compliance with the License.
++# You may obtain a copy of the License at
++#
++# http://www.apache.org/licenses/LICENSE-2.0
++#
++# Unless required by applicable law or agreed to in writing, software
++# distributed under the License is distributed on an "AS IS" BASIS,
++# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++# See the License for the specific language governing permissions and
++# limitations under the License.
++
++# USB compound-wrapper CDC setup constraints.
++
++set usb_cdc_top ip_xxx_3511_hs_mem_compound_wrapper
++
++# =============================================================================
++# Analysis-wide CDC recognition preferences
++# =============================================================================
++
++# Allow enable-controlled crossings to end at memory objects as well as
++# registers. This applies to every memory destination in the loaded USB model.
++cdc preference dmux -memory_as_rx
++
++# Enable the explicit receive-enable specifications below. This switch names
++# no signals and does not bypass their functional control checks.
++cdc specification on -syncenable
++
++# =============================================================================
++# Asynchronous FIFO pointer encoding
++# =============================================================================
++
++# Each registered pointer changes by at most one bit per source clock.
++# Keep them in separate groups because reads and writes advance independently.
++cdc signal {fifo_wptr_gray_q} -gray_coded -module caliptra_prim_fifo_async
++cdc signal {fifo_rptr_gray_q} -gray_coded -module caliptra_prim_fifo_async
++
++# =============================================================================
++# Fixed functional configuration
++# =============================================================================
++
++# caliptra_ss_top ties off the wake overrides, disables external hub enable,
++# and advertises a self-powered device.
++netlist constant {sys_donotwakeup_n} 1'b1 -module $usb_cdc_top
++netlist constant {sys_dev_wakeup_n}  1'b1 -module $usb_cdc_top
++netlist constant {USB_EnableHub}     1'b0 -module $usb_cdc_top
++netlist constant {USB_self_powered}  1'b1 -module $usb_cdc_top
++
++# Functional traffic runs outside scan mode and uses the normal clock and reset paths.
++netlist constant {scan_mode}        1'b0 -module $usb_cdc_top
++
++# scan_pie_clk_sel only selects the PIE clock while scan_mode is 1.
++netlist constant {scan_pie_clk_sel} 1'b0 -module $usb_cdc_top
++
++# Production firmware never writes the debug-only, self-clearing OCP_CLAIM_ABORT command.
++netlist constant {u_ocp_recovery.u_a3_regblock.field_storage.CALIPTRA_CTRL.OCP_CLAIM_ABORT} 1'b0 -module $usb_cdc_top
++
++# Questa propagates constants through registers, including those with nonconstant enables.
++# Removes no_sync/multi_bits/async_reset_no_sync findings for constant usb_hubenable_ss,
++# rsp_snap_maxpacket_r/rsp_snap_iso_r/rsp_snap_disabled_r, the unselected test-mode branch,
++# and inactive ULPI outputs in UTMI mode.
++netlist constant propagation -enable
++
++# =============================================================================
++# Clock and reset roots
++# =============================================================================
++
++# Define the wrapper's three independent input clocks. The mode SDC selects
++# which PHY clock drives the PIE; the AXI clock drives the register and DMA side.
++netlist clock {usb_axi_aclk} -module $usb_cdc_top -group {USB_AXI_CLK}
++netlist clock {utmi_clk}     -module $usb_cdc_top -group {USB_UTMI_CLK}
++netlist clock {ulpi_clk}     -module $usb_cdc_top -group {USB_ULPI_CLK}
++
++# External AXI reset asserts asynchronously and deasserts synchronously to usb_axi_aclk.
++netlist reset {usb_axi_aresetn} -active_low -async -module $usb_cdc_top
++netlist port domain {usb_axi_aresetn} -clock {usb_axi_aclk} -module $usb_cdc_top
++
++# =============================================================================
++# Asynchronous port domains
++# =============================================================================
++
++# External VBus detector indication has no source clock.
++netlist port domain {USB_VBus} -async -module $usb_cdc_top
++
++# The UTMI clock-lock status from the SoC (caliptra_ss_top cptra_ss_usb_utmi_clk_lock_i) has no source clock (USB2_uArch_Description.md:325);
++# With usb2 PR #209 it asynchronously sets the utmi_clk_not_ok_s/_ss UTMI clock qualifier and is also ANDed with clock_on in its
++# clocked input; the resulting combo_logic and async_reset_combo_logic findings are waived in usb_utmi.waivers.tcl.
++netlist port domain {sys_utmi_clkin_lock} -async -module $usb_cdc_top
++
++# usb_needclk is unused in Caliptra-SS and has no receiving logic.
++netlist port domain {usb_needclk} -ignore -module $usb_cdc_top
++
++# =============================================================================
++# USB AXI clock domain
++# =============================================================================
++
++# AXI-facing interfaces, policy inputs, interrupts and status outputs
++set usb_axi_ports {
++    combo_axi_if_*
++    dev0_mem_axi_if_*
++    dev1_csr_axi_if_*
++    dev1_mem_axi_if_*
++    combo_enable_axi_user_filtering_i
++    combo_priv_axi_users_i*
++    dev1_enable_axi_user_filtering_i
++    dev1_priv_axi_users_i*
++    dev0_usb_irq
++    dev0_usb_fiq
++    dev1_usb_irq
++    dev1_usb_fiq
++    payload_available
++    ocp_firmware_activated
++}
++netlist port domain {*}$usb_axi_ports -clock {usb_axi_aclk} -module $usb_cdc_top
++netlist port resetdomain {*}$usb_axi_ports -reset {usb_axi_aresetn} -async -active_low -module $usb_cdc_top
++
++# Packet SRAM interface, clocked by AXI with no associated reset
++set usb_sram_ports {
++    dev0_mem_q
++    dev0_mem_d
++    dev0_mem_cs
++    dev0_mem_a
++    dev0_mem_web_out
++    dev0_mem_bsel
++    dev1_mem_q
++    dev1_mem_d
++    dev1_mem_cs
++    dev1_mem_a
++    dev1_mem_web_out
++    dev1_mem_bsel
++}
++netlist port domain {*}$usb_sram_ports -clock {usb_axi_aclk} -module $usb_cdc_top
++netlist port resetdomain {*}$usb_sram_ports -no_reset -module $usb_cdc_top
++
++# =============================================================================
++# USB UTMI clock domain
++# =============================================================================
++
++# UTMI PHY ports are launched and captured on utmi_clk. Their PIE flops reset from usb_axi_aresetn through the pie_clk
++# 2-flop reset synchronizer (ip_xxx_3511_hs_mem_compound_structure.a.vhdl:2572-2589).
++set usb_utmi_ports {
++    utmi_rxdata
++    utmi_rxvalid
++    utmi_rxactive
++    utmi_rxerror
++    utmi_txdata
++    utmi_txvalid
++    utmi_txready
++    utmi_reset
++    utmi_suspendm
++    utmi_xcvrselect
++    utmi_termselect
++    utmi_opmode
++    utmi_linestate
++    utmi_vcontrol
++    utmi_vcontrolloadm
++    utmi_vstatus
++}
++netlist port domain {*}$usb_utmi_ports -clock {utmi_clk} -module $usb_cdc_top
++netlist port resetdomain {*}$usb_utmi_ports -reset {usb_axi_aresetn} -async -active_low -module $usb_cdc_top
++
++# External PHY loads VControl under VControlLoadM (UTMI v1.05, sections 4.3/5.21).
++cdc port attribute {utmi_vcontrol} -external_sync
++
++# External PHY owns synchronization of the asynchronous reset input.
++cdc port attribute {utmi_reset} -external_sync
++
++# =============================================================================
++# USB ULPI clock domain
++# =============================================================================
++
++# ULPI PHY ports use ulpi_clk and the same synchronized usb_axi_aresetn reset as the UTMI ports. ulpi_ddr_sel is included
++# because it selects how ulpi_rxdata is decoded in that domain (ip_xxx_3511_hs_mem_compound_structure.a.vhdl:2662-2666).
++set usb_ulpi_ports {
++    ulpi_rxdata
++    ulpi_txdata
++    ulpi_txenable
++    ulpi_dir
++    ulpi_stp
++    ulpi_nxt
++    ulpi_ddr_sel
++}
++netlist port domain {*}$usb_ulpi_ports -clock {ulpi_clk} -module $usb_cdc_top
++netlist port resetdomain {*}$usb_ulpi_ports -reset {usb_axi_aresetn} -async -active_low -module $usb_cdc_top
++
++# =============================================================================
++# Receive enables for bundled data
++# =============================================================================
++
++# EPINFO response metadata loads on the rising edge of synchronized valid; toggle and TX data bypass this register.
++cdc specification syncenable -module $usb_cdc_top \
++    -to {u_hub_compound.usb_synchronizer_1.u_epinfo_capture.data_o} \
++    -rx_enable {u_hub_compound.usb_synchronizer_1.u_epinfo_capture.ctrl_sync}
++
++# EPINFO toggle: HCLK -> PIE
++# The toggle bypasses u_epinfo_capture; it changes in HCLK only at bus reset, EP0 SETUP success, the READ_EPINFO TR or
++# rate-feedback clear (1 HCLK after epinfo_sync_valid rises), the post-EndTransfer flip, or an OCP mux switch with its valid.
++# PIE samples it only in states entered under the synchronized epinfo_valid (usb_pie.m.vhdl:2385, 2501), 3+ pie_clk edges later.
++# -disable_control_check: CDC skips its functional check that the -rx_enable signal controls the Tx data path.
++# That means CDC does not prove the toggle settles before epinfo_valid; correctness relies on usb_axi_aclk >= 60 MHz and an immediate DMA grant.
++# Needed because epinfo_valid only gates PIE FSM state entry; toggle_mismatch_r is set from packet_handling_state_r in a later state,
++# so that state register is the second enable.
++cdc specification syncenable -module $usb_cdc_top \
++    -to {u_hub_compound.usb_pie_1.ignore_data_r u_hub_compound.usb_pie_1.toggle_mismatch_r u_hub_compound.usb_pie_1.crc16_result_r} \
++    -rx_enable {u_hub_compound.usb_synchronizer_1.u_epinfo_capture.valid_o u_hub_compound.usb_pie_1.packet_handling_state_r} \
++    -tx_clock {USB_AXI_CLK} \
++    -disable_control_check
++
++# End-of-transfer status: PIE -> HCLK
++# PIE registers the payload on the same FsClk edge that flips src_toggle and holds it until the next end-of-transfer launch
++# (usb_synchronizer.m.vhdl:351, usb_toggle_bus_synchronizer.sv:53-58); HCLK loads it when toggle_sync differs from toggle_seen (:70-81).
++# -disable_control_check: CDC skips its functional check that the -rx_enable signal disables the Tx data path (Questa CDC User Guide, DMUX scheme step 5).
++# That means CDC does not prove the hold. There is no acknowledge: correctness relies on usb_axi_aclk >= 60 MHz (USB2_uArch_Description.md:1251)
++# so HCLK captures within 4 cycles of a launch, before the next launch, which needs a new received packet (usb_pie.m.vhdl:2101-2103).
++# Worst-case margin (rxerror on the next PID, minimum HS inter-packet delay and SYNC) is thin at exactly 60 MHz; PHY receive latency and any usb_axi_aclk above 60 MHz add to it.
++# Needed because the load enable is beat_event = toggle_sync ^ toggle_seen, an XOR that no single synchronized select controls; usb2 PR #145 made this a simple_dmux.
++cdc specification syncenable -module $usb_cdc_top \
++    -to {u_hub_compound.usb_synchronizer_1.u_endtransfer_capture.dst_data_o} \
++    -rx_enable {u_hub_compound.usb_synchronizer_1.u_endtransfer_capture.toggle_sync} \
++    -disable_control_check
++
++# Recovery TX payload: HCLK -> PIE
++# Confirmed in GH Issue https://github.com/chipsalliance/usb2/issues/95
++# Recovery buffers the response before launch; PIE checks synchronized TX valid for the first beat and each refill.
++# -disable_control_check: CDC skips the functional check that the specified enable controls this data path.
++# That means the selected beat must settle and remain stable through PIE capture; the directive does not prove that timing.
++# Needed because PIE loads TX data under data_fifo_fill_tx, decoded from valid and protocol state; RX and clear also write data_fifo_r.
++cdc specification syncenable -module $usb_cdc_top \
++    -from {u_hub_compound.usb_ocp_recovery_post_sync_arb_1.tx_buf_r} \
++    -to {u_hub_compound.usb_pie_1.data_fifo_r} \
++    -rx_enable {u_hub_compound.usb_synchronizer_1.epinfo_txdata_valid_ss} \
++    -disable_control_check
++
++# The designer confirmed hub_phy_endtoggle qualifies hub_phy_rdata; VSTATUS must hold through the HCLK capture.
++cdc specification syncenable -module $usb_cdc_top \
++    -from {utmi_vstatus} \
++    -to {u_hub_compound.usb_ep0_hub_descr_1.ep0_mem[15][23:16]} \
++    -rx_enable {u_hub_compound.usb_ep0_hub_descr_1.hub_phy_endtoggle} \
++    -tx_clock {USB_UTMI_CLK} -rx_clock {USB_AXI_CLK}
++
++# PIE holds the ULPI read byte until the next read; hub_phy_endtoggle enables its HCLK capture.
++cdc specification syncenable -module $usb_cdc_top \
++    -from {u_hub_compound.usb_pie_1.ulpi_xreg_rdata_r} \
++    -to {u_hub_compound.usb_ep0_hub_descr_1.ep0_mem[15][23:16]} \
++    -rx_enable {u_hub_compound.usb_ep0_hub_descr_1.hub_phy_endtoggle} \
++    -tx_clock {USB_ULPI_CLK} -rx_clock {USB_AXI_CLK}
++
++# =============================================================================
++# Firmware readback and low-power configuration
++# =============================================================================
++
++# Firmware read timing confirmed in GH Issue https://github.com/chipsalliance/usb2/issues/108
++# Firmware normally reads speed after the bus-reset-complete interrupt, once dev_speed_r has settled.
++cdc signal {u_hub_compound.usb_pie_1.dev_speed_r} -stable -module $usb_cdc_top
++
++# Confirmed in GH commit: https://github.com/chipsalliance/usb2/pull/101/changes/92f971a6ebb04f4f10e242ae057cd14b65ea6a20
++# Firmware configures LPM support before traffic uses it and leaves it steady during a transaction.
++cdc signal {u_hub_compound.usb_synchronizer_1.sync_usbreg_lpm_sup} -stable -module $usb_cdc_top
++
++# Confirmed in GH commit: https://github.com/chipsalliance/usb2/pull/101/changes/92f971a6ebb04f4f10e242ae057cd14b65ea6a20
++# The software HIRD setting must settle before the PIE uses it during LPM.
++cdc signal {u_hub_compound.usb_synchronizer_1.sync_usbreg_lpm_hird_sw} -stable -module $usb_cdc_top
++
++# Confirmed in GH commit: https://github.com/chipsalliance/usb2/pull/101/changes/92f971a6ebb04f4f10e242ae057cd14b65ea6a20
++# The NYET policy is configured before the PIE uses it to answer LPM requests.
++cdc signal {u_hub_compound.usb_synchronizer_1.sync_usbreg_lpm_nyet} -stable -module $usb_cdc_top
++
++# PLL pass-through confirmed in https://github.com/chipsalliance/usb2/pull/101/commits/92f971a6ebb04f4f10e242ae057cd14b65ea6a20
++# PIE assumes the combined hub/device FORCE_NEEDCLK request is settled; clock-control transitions are not checked.
++cdc signal {u_hub_compound.usb_pie_1.usbreg_pll_on} -stable -module $usb_cdc_top
++
++# =============================================================================
++# Device addressing and enable
++# =============================================================================
++
++# Confirmed in GH Issue https://github.com/chipsalliance/usb2/issues/75
++# The current address changes at address commit or reset; PIE compares it on a later token.
++cdc signal {u_hub_compound.reg_dev_addr} -stable -module $usb_cdc_top
++cdc signal {u_hub_compound.usb_reg_if_1.reg_dev_addr} -stable -module $usb_cdc_top
++cdc signal {u_hub_compound.usb_reg_if_2.reg_dev_addr} -stable -module $usb_cdc_top
++
++# Confirmed in GH Issue https://github.com/chipsalliance/usb2/issues/76
++# The pending address is staged during address setup; PIE compares it on a later token.
++cdc signal {u_hub_compound.reg_dev_addr_tmp} -stable -module $usb_cdc_top
++cdc signal {u_hub_compound.usb_reg_if_1.reg_dev_addr_tmp} -stable -module $usb_cdc_top
++cdc signal {u_hub_compound.usb_reg_if_2.reg_dev_addr_tmp} -stable -module $usb_cdc_top
++
++# Treat debounced VBUS as steady while the device is attached. It feeds device
++# enable and HCLK interrupt logic; this does not verify attach/detach timing.
++# The VBUS CDC assumption is tracked in https://github.com/chipsalliance/usb2/issues/112.
++cdc signal {u_hub_compound.usb_synchronizer_1.sync_vbusdebounced_ss} -stable -module $usb_cdc_top
++
++# See https://github.com/chipsalliance/usb2/issues/79 for the device enable timing.
++# PIE checks the enable vector on token reception, after connect and bus reset. This assumes the whole vector has settled.
++cdc signal {u_hub_compound.usb_pie_1.usbreg_deviceenabled} -stable -module $usb_cdc_top
++
++# =============================================================================
++# PHY test-mode controls
++# =============================================================================
++
++# The designer confirmed that software programs the test mode and holds it until reset.
++# PIE assumes the selected hub/device value is settled; this does not verify test entry, exit or mux switching.
++cdc signal {u_hub_compound.usb_pie_1.usbreg_phy_test_mode} -stable -module $usb_cdc_top
+diff --git a/tools/cdc/usb.waivers.tcl b/tools/cdc/usb.waivers.tcl
+new file mode 100644
+index 00000000..1b0e53b3
+--- /dev/null
++++ b/tools/cdc/usb.waivers.tcl
+@@ -0,0 +1,87 @@
++# SPDX-License-Identifier: Apache-2.0
++#
++# Licensed under the Apache License, Version 2.0 (the "License");
++# you may not use this file except in compliance with the License.
++# You may obtain a copy of the License at
++#
++# http://www.apache.org/licenses/LICENSE-2.0
++#
++# Unless required by applicable law or agreed to in writing, software
++# distributed under the License is distributed on an "AS IS" BASIS,
++# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++# See the License for the specific language governing permissions and
++# limitations under the License.
++
++# Permanent USB CDC waivers.
++
++set usb_cdc_top ip_xxx_3511_hs_mem_compound_wrapper
++
++# =============================================================================
++# LPM status and wake permission
++# =============================================================================
++
++# Confirmed in GH Issue https://github.com/chipsalliance/usb2/issues/134#issuecomment-7312947041
++# Caution reconvergence_86283: bus reset and LPM remote-wake permission meet on HCLK read-data bit 20.
++# Waiver reason: bit 20 is held permission, not a transaction event; it need not update atomically with reset.
++cdc report item -regexp -scheme reconvergence \
++    -from {^u_hub_compound[.]usb_synchronizer_1[.](sync_busreset_sss|u_lpm_rw_sync[.]u_sync_2[.]gen_generic[.]u_impl_generic[.]q_o)$} \
++    -to {^combo_axi_if_r_sub[.]rdata\[20\]$} \
++    -tx_clock {USB_AXI_CLK} -rx_clock {USB_AXI_CLK} \
++    -module $usb_cdc_top -status waived \
++    -message {Reviewed: LPM permission readback does not need to arrive with bus reset. https://github.com/chipsalliance/usb2/issues/134#issuecomment-7312947041}
++
++# Confirmed in GH Issue https://github.com/chipsalliance/usb2/issues/134#issuecomment-7312947041
++# Caution reconvergence_22378: synchronized LPM suspend and remote-wake permission meet at the HCLK wake control.
++# Waiver reason: suspend state and wake permission are separate qualifiers, not a bundled update requiring same-cycle arrival.
++# -from omitted: Questa does not match -from against the caliptra_prim sync-cell starts of this item; -to, scheme, and clocks select the single crossing.
++cdc report item -regexp -scheme reconvergence \
++    -to {^u_hub_compound[.]usbreg_lpmremotewakeup$} \
++    -tx_clock {USB_AXI_CLK} -rx_clock {USB_AXI_CLK} \
++    -module $usb_cdc_top -status waived \
++    -message {Reviewed: LPM suspend and remote-wake permission qualify wake independently. https://github.com/chipsalliance/usb2/issues/134#issuecomment-7312947041}
++
++# =============================================================================
++# Bus reset, packet accounting and interrupts
++# =============================================================================
++
++# Confirmed in GH Issue https://github.com/chipsalliance/usb2/issues/134#issuecomment-7312947041
++# Caution reconvergence_57987: synchronized bus reset and TX-data-fetched meet at tx_bytes_sent_r in HCLK.
++# Waiver reason: USB bus reset signaling does not overlap packet data. With UTMI and HCLK running at 60 MHz,
++# the last packet's fetch pulse crosses in about 50-67 ns, well before the PIE's 3.2 us full-speed reset debounce.
++# The device is idle for packet traffic at reset, and reset has priority to clear tx_bytes_sent_r to zero.
++cdc report item -regexp -scheme reconvergence \
++    -from {^u_hub_compound[.]usb_synchronizer_1[.](sync_busreset_sss|sync_sieint_txdatafetched_sss)$} \
++    -to {^u_hub_compound[.]usb_ocp_recovery_post_sync_arb_1[.]tx_bytes_sent_r$} \
++    -tx_clock {USB_AXI_CLK} -rx_clock {USB_AXI_CLK} \
++    -module $usb_cdc_top -status waived \
++    -message {Reviewed: With UTMI and HCLK running at 60 MHz, the last TX fetch crosses before bus reset, and reset clears tx_bytes_sent_r with priority. https://github.com/chipsalliance/usb2/issues/134#issuecomment-7312947041}
++
++# Confirmed in GH Issue https://github.com/chipsalliance/usb2/issues/134#issuecomment-7312947041
++# Caution reconvergence_75105: bus reset and SETUP received meet at the hub EP0 toggle in HCLK.
++# Waiver reason: the bus-reset interval separates the previous SETUP from reset, and reset wins on a coincident edge.
++cdc report item -regexp -scheme reconvergence \
++    -from {^u_hub_compound[.]usb_synchronizer_1[.](sync_busreset_sss|sync_sieint_setup_received_sss)$} \
++    -to {^u_hub_compound[.]hub_ep0_toggle\[0\]$} \
++    -tx_clock {USB_AXI_CLK} -rx_clock {USB_AXI_CLK} \
++    -module $usb_cdc_top -status waived \
++    -message {Reviewed: the previous SETUP crosses before bus reset, and reset has priority over the toggle update. https://github.com/chipsalliance/usb2/issues/134#issuecomment-7312947041}
++
++# Confirmed in GH Issue https://github.com/chipsalliance/usb2/issues/134#issuecomment-7312947041
++# Caution reconvergence_78739: bus reset, suspend, and LPM suspend meet at Device 0 interrupt status.
++# Waiver reason: reset and suspend changes independently set sticky status; either arrival order records the event.
++cdc report item -regexp -scheme reconvergence \
++    -from {^u_hub_compound[.]usb_synchronizer_1[.](sync_busreset_sss|(u_lpm_suspend_sync|u_suspend_sync)[.]u_sync_2[.]gen_generic[.]u_impl_generic[.]q_o)$} \
++    -to {^u_hub_compound[.]usb_reg_if_1[.]reg_dev_int_status$} \
++    -tx_clock {USB_AXI_CLK} -rx_clock {USB_AXI_CLK} \
++    -module $usb_cdc_top -status waived \
++    -message {Reviewed: reset and suspend changes independently set sticky interrupt status and need not arrive together. https://github.com/chipsalliance/usb2/issues/134#issuecomment-7312947041}
++
++# Confirmed in GH Issue https://github.com/chipsalliance/usb2/issues/134#issuecomment-7312947041
++# Caution reconvergence_mixed_99091: bus reset, TX fetched, and RX FIFO write-pointer bits meet at dma_set_int.
++# Waiver reason: DMA consumes TX fetched and RX FIFO data in different states; bus reset overrides interrupt generation.
++cdc report item -regexp -scheme reconvergence_mixed \
++    -from {^u_hub_compound[.]usb_synchronizer_1[.](sync_busreset_sss|sync_sieint_txdatafetched_sss|u_rx_fifo[.]sync_wptr[.]u_sync_2[.]gen_generic[.]u_impl_generic[.]q_o\[[012]\])$} \
++    -to {^u_hub_compound[.]usb_dma_1[.]dma_set_int$} \
++    -tx_clock {USB_AXI_CLK} -rx_clock {USB_AXI_CLK} \
++    -module $usb_cdc_top -status waived \
++    -message {Reviewed: IN and OUT DMA activity is state-qualified; the bus-reset interval separates traffic and reset clears the interrupt. https://github.com/chipsalliance/usb2/issues/134#issuecomment-7312947041}
+diff --git a/tools/cdc/usb_ulpi.waivers.tcl b/tools/cdc/usb_ulpi.waivers.tcl
+new file mode 100644
+index 00000000..54964f84
+--- /dev/null
++++ b/tools/cdc/usb_ulpi.waivers.tcl
+@@ -0,0 +1,122 @@
++# SPDX-License-Identifier: Apache-2.0
++#
++# Licensed under the Apache License, Version 2.0 (the "License");
++# you may not use this file except in compliance with the License.
++# You may obtain a copy of the License at
++#
++# http://www.apache.org/licenses/LICENSE-2.0
++#
++# Unless required by applicable law or agreed to in writing, software
++# distributed under the License is distributed on an "AS IS" BASIS,
++# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++# See the License for the specific language governing permissions and
++# limitations under the License.
++
++# CDC waivers for fixed ULPI mode.
++
++set usb_cdc_top ip_xxx_3511_hs_mem_compound_wrapper
++
++# =============================================================================
++# Asynchronous wake assertion and clock startup
++# =============================================================================
++
++# Related wake behavior reviewed in https://github.com/chipsalliance/usb2/issues/134#issuecomment-7312947041
++# Approved design behavior: a glitch on this asynchronous set/load can only
++# assert clock_on unnecessarily and reload clk_off_counter. The extra clock-on
++# interval (N cycles) is controlled by CLOCKOFF_CYCLE and is acceptable.
++# Wake assertion must remain asynchronous: when clock_on = 0, the ULPI clock
++# is not guaranteed to be running, so wake cannot wait for ULPI clock edges.
++# Limit these waivers to the reviewed sources and two wake-control
++# registers in ULPI mode.
++cdc report item -regexp -scheme async_reset_no_sync \
++    -from {^(USB_VBus|u_hub_compound[.](usb_dev_connect|usbreg_remotewakeup|usbreg_lpmremotewakeup|usb_ep0_hub_descr_1[.]ep0_mem\[(12\]\[21|15\]\[25)\]))$} \
++    -to {^u_hub_compound[.](clk_off_counter|clock_on)$} \
++    -rx_clock {USB_ULPI_CLK} \
++    -module $usb_cdc_top -status waived \
++    -message {Reviewed intentional asynchronous clock-wakeup set/load: a glitch only causes extra clock_on time controlled by CLOCKOFF_CYCLE. The ULPI clock may be stopped while clock_on = 0, so wake assertion must remain asynchronous.}
++
++# Low-power select, device connect, hub PLL_ON/PHY_START, and both device PLL_ON bits feed the wake request.
++# Remote wake added in https://github.com/chipsalliance/usb2/pull/158: L2/L1 remote wake is held until the PIE leaves suspend.
++set usb_ulpi_wake_sources {^u_hub_compound[.](dataline_low_power_en|usb_dev_connect|usbreg_remotewakeup|usbreg_lpmremotewakeup|usb_ep0_hub_descr_1[.]ep0_mem\[(12\]\[9|15\]\[25)\]|usb_reg_if_[12][.]reg_dev_pll_on)$}
++
++# Related low-power exit timing: https://github.com/chipsalliance/usb2/issues/133
++# Caution: dmux. STP must be able to assert from these HCLK sources without an edge of the stopped ULPI clock.
++cdc report item -regexp -scheme dmux \
++    -from $usb_ulpi_wake_sources -to {^ulpi_stp$} \
++    -tx_clock {USB_AXI_CLK} -rx_clock {USB_ULPI_CLK} \
++    -module $usb_cdc_top -status waived \
++    -message {Reviewed: low-power STP must assert asynchronously to wake the PHY while its clock is stopped. https://github.com/chipsalliance/usb2/issues/133}
++
++# Caution: dmux. After restart the PIE samples the same asynchronous request with DIR high to leave low power.
++# This assumes the request holds through that edge; the waiver does not establish pulse capture or glitch-free restart.
++cdc report item -regexp -scheme dmux \
++    -from $usb_ulpi_wake_sources -to {^u_hub_compound[.]usb_pie_1[.]ulpi_wakeup_sync$} \
++    -tx_clock {USB_AXI_CLK} -rx_clock {USB_ULPI_CLK} \
++    -module $usb_cdc_top -status waived \
++    -message {Reviewed: the wake request is asynchronous and must persist through a PIE clock edge with DIR high for the low-power FSM to sample it. https://github.com/chipsalliance/usb2/issues/133}
++
++unset usb_ulpi_wake_sources
++
++# =============================================================================
++# ULPI LPM HIRD readback
++# =============================================================================
++
++# Confirmed in GH Issue https://github.com/chipsalliance/usb2/issues/109#issuecomment-6893996593
++# Violation: multi_bits. HCLK captures the four ULPI-domain HIRD bits without a synchronizer.
++# Waiver reason: firmware reads this field only after the LPM L1 request interrupt, when HIRD has been stable for multiple cycles.
++cdc report item -regexp -scheme multi_bits \
++    -from {^u_hub_compound[.]usb_pie_1[.]pie_lpm_hird_hw$} \
++    -to {^u_hub_compound[.]usb_ep0_hub_descr_1[.]ep0_mem\[13\]\[3:0\]$} \
++    -tx_clock {USB_ULPI_CLK} -rx_clock {USB_AXI_CLK} \
++    -module $usb_cdc_top -status waived \
++    -message {Reviewed: firmware reads HIRD only after the LPM L1 request interrupt, when it is stable. https://github.com/chipsalliance/usb2/issues/109}
++
++# no_sync_33993 and no_sync_87241: HCLK selects the DDR line-state bits sampled by dp_s and dm_s on the ULPI clock.
++# The low-power decoder must respond while ULPI is gated; it cannot wait for an edge of the stopped clock.
++# This exception does not establish that the select is stable on restart or that changing lanes cannot cause a false wake.
++cdc report item -regexp -scheme no_sync \
++    -from {^u_hub_compound[.]dataline_low_power_en$} \
++    -to {^u_hub_compound[.](dp_s|dm_s)$} \
++    -tx_clock {USB_AXI_CLK} -rx_clock {USB_ULPI_CLK} \
++    -module $usb_cdc_top -status waived \
++    -message {Reviewed: low-power line-state selection must operate with ULPI gated. This waiver does not establish a glitch-free DDR lane handoff on restart.}
++
++# async_reset_no_sync: hub PLL_ON (ep0_mem[12][9]) and the two device PLL_ON bits feed set_clock_on.
++# A force-clock request must work while ULPI is stopped. At these two registers it sets clock_on and reloads the clock-off delay.
++cdc report item -regexp -scheme async_reset_no_sync \
++    -from {^u_hub_compound[.](usb_ep0_hub_descr_1[.]ep0_mem\[12\]\[9\]|usb_reg_if_[12][.]reg_dev_pll_on)$} \
++    -to {^u_hub_compound[.](clk_off_counter|clock_on)$} \
++    -tx_clock {USB_AXI_CLK} -rx_clock {USB_ULPI_CLK} \
++    -module $usb_cdc_top -status waived \
++    -message {Reviewed: PLL_ON must wake the stopped clock asynchronously. An extra assertion at these two registers only extends the clock-on interval.}
++
++# async_reset_no_sync: dataline_low_power_en qualifies the line-state and interrupt wake inputs while ULPI can be stopped.
++# An extra request at these two registers can keep the clock on longer; this does not waive the PHY wake output or prove release timing.
++cdc report item -regexp -scheme async_reset_no_sync \
++    -from {^u_hub_compound[.]dataline_low_power_en$} \
++    -to {^u_hub_compound[.](clk_off_counter|clock_on)$} \
++    -tx_clock {USB_AXI_CLK} -rx_clock {USB_ULPI_CLK} \
++    -module $usb_cdc_top -status waived \
++    -message {Reviewed: low-power wake set/load must operate while ULPI is stopped. An extra assertion at these two registers only extends the clock-on interval.}
++
++# Independent awake and clock-activity indicators: https://github.com/chipsalliance/usb2/issues/134#issuecomment-7312947041
++# reconvergence_65793: both indicators feed the active ULPI low-power timer in HCLK.
++# Awake takes priority and reloads the counter; otherwise sampled clock activity restarts a countdown in progress.
++# The inputs are not a bundled update. This assumes their separate arrival cannot cause premature low-power decode.
++cdc report item -regexp -scheme reconvergence \
++    -from {^u_hub_compound[.](clock_counter_usb_msb_zz|u_ulpi_awake_sync[.]u_sync_2[.]gen_generic[.]u_impl_generic[.]q_o)$} \
++    -to {^u_hub_compound[.]clock_counter_ahb$} \
++    -tx_clock {USB_AXI_CLK} -rx_clock {USB_AXI_CLK} \
++    -module $usb_cdc_top -status waived \
++    -message {Reviewed: awake and clock activity are independent timer inputs. Their separate arrival must not cause premature low-power decode. https://github.com/chipsalliance/usb2/issues/134#issuecomment-7312947041}
++
++# Related TX, connect and wake control review: https://github.com/chipsalliance/usb2/issues/134#issuecomment-7312947041
++# reconvergence_2313: packet valid, PHY access, connect, wake and test controls meet at the ULPI TX data register.
++# The PIE arbitrates register access while the packet path is idle and selects the output byte by transmit state.
++# This assumes skew changes when a request is serviced, not the byte of a transfer already in progress.
++cdc report item -regexp -scheme reconvergence \
++    -from {^u_hub_compound[.]usb_synchronizer_1[.](sync_phy_start_sss|usbreg_phy_test_mode_toggle_sss|(u_epinfo_txdata_valid_sync|u_dev_connect_sync|u_lpmremotewakeup_sync|u_remotewakeup_sync)[.]u_sync_2[.]gen_generic[.]u_impl_generic[.]q_o)$} \
++    -to {^u_hub_compound[.]usb_pie_1[.]ulpi_txdata$} \
++    -tx_clock {USB_ULPI_CLK} -rx_clock {USB_ULPI_CLK} \
++    -module $usb_cdc_top -status waived \
++    -message {Reviewed: the ULPI transmit state selects packet or command bytes. Overlapping requests must not change a transfer already in progress. https://github.com/chipsalliance/usb2/issues/134#issuecomment-7312947041}
+diff --git a/tools/cdc/usb_ulpi_mode.sdc b/tools/cdc/usb_ulpi_mode.sdc
+new file mode 100644
+index 00000000..454ca110
+--- /dev/null
++++ b/tools/cdc/usb_ulpi_mode.sdc
+@@ -0,0 +1,23 @@
++# SPDX-License-Identifier: Apache-2.0
++#
++# Licensed under the Apache License, Version 2.0 (the "License");
++# you may not use this file except in compliance with the License.
++# You may obtain a copy of the License at
++#
++# http://www.apache.org/licenses/LICENSE-2.0
++#
++# Unless required by applicable law or agreed to in writing, software
++# distributed under the License is distributed on an "AS IS" BASIS,
++# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++# See the License for the specific language governing permissions and
++# limitations under the License.
++
++# Select ulpi_clk at the programmed PHY mode bit, which drives the PIE clock mux.
++set_case_analysis 1 {u_hub_compound.usb_ep0_hub_descr_1.ep0_mem[15][31]}
++
++# Select the ULPI datapath after the mode bit has crossed into the PIE domain.
++# This models steady state only; reset and PHY-mode entry are not checked here.
++set_case_analysis 1 {u_hub_compound.usb_synchronizer_1.sync_phy_mode_ss}
++
++# In fixed ULPI mode the integration holds the unused UTMI clock-lock input low.
++set_case_analysis 0 {sys_utmi_clkin_lock}
+diff --git a/tools/cdc/usb_utmi.waivers.tcl b/tools/cdc/usb_utmi.waivers.tcl
+new file mode 100644
+index 00000000..89f55f00
+--- /dev/null
++++ b/tools/cdc/usb_utmi.waivers.tcl
+@@ -0,0 +1,125 @@
++# SPDX-License-Identifier: Apache-2.0
++#
++# Licensed under the Apache License, Version 2.0 (the "License");
++# you may not use this file except in compliance with the License.
++# You may obtain a copy of the License at
++#
++# http://www.apache.org/licenses/LICENSE-2.0
++#
++# Unless required by applicable law or agreed to in writing, software
++# distributed under the License is distributed on an "AS IS" BASIS,
++# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++# See the License for the specific language governing permissions and
++# limitations under the License.
++
++# CDC waivers for fixed UTMI mode.
++
++set usb_cdc_top ip_xxx_3511_hs_mem_compound_wrapper
++
++# =============================================================================
++# Asynchronous wake assertion and clock startup
++# =============================================================================
++
++# Related wake behavior reviewed in https://github.com/chipsalliance/usb2/issues/134#issuecomment-7312947041
++# Approved design behavior: a glitch on this asynchronous set/load can only
++# assert clock_on unnecessarily and reload clk_off_counter. The extra clock-on
++# interval (N cycles) is controlled by CLOCKOFF_CYCLE and is acceptable.
++# Wake assertion must remain asynchronous: when clock_on = 0, the UTMI clock
++# is not guaranteed to be running, so wake cannot wait for UTMI clock edges.
++# Limit these waivers to the reviewed sources and two wake-control
++# registers in UTMI mode.
++set usb_async_wake_message {Reviewed intentional asynchronous clock-wakeup set/load: a glitch only causes extra clock_on time controlled by CLOCKOFF_CYCLE. The UTMI clock may be stopped while clock_on = 0, so wake assertion must remain asynchronous.}
++
++foreach usb_async_wake_source {
++    {^USB_VBus$}
++    {^u_hub_compound[.]usb_dev_connect$}
++    {^u_hub_compound[.]usbreg_remotewakeup$}
++    {^u_hub_compound[.]usbreg_lpmremotewakeup$}
++    {^u_hub_compound[.]usb_ep0_hub_descr_1[.]ep0_mem\[12\]\[21\]$}
++    {^u_hub_compound[.]usb_ep0_hub_descr_1[.]ep0_mem\[15\]\[25\]$}
++} {
++    foreach usb_async_wake_destination {
++        {^u_hub_compound[.]clk_off_counter$}
++        {^u_hub_compound[.]clock_on$}
++    } {
++        cdc report item -regexp -scheme async_reset_no_sync \
++            -from $usb_async_wake_source -to $usb_async_wake_destination \
++            -rx_clock {USB_UTMI_CLK} \
++            -module $usb_cdc_top -status waived \
++            -message $usb_async_wake_message
++    }
++}
++
++# =============================================================================
++# UTMI LPM HIRD readback
++# =============================================================================
++
++# Confirmed in GH Issue https://github.com/chipsalliance/usb2/issues/109#issuecomment-6893996593
++# Violation: multi_bits. HCLK captures the four UTMI-domain HIRD bits without a synchronizer.
++# Waiver reason: firmware reads this field only after the LPM L1 request interrupt, when HIRD has been stable for multiple cycles.
++cdc report item -regexp -scheme multi_bits \
++    -from {^u_hub_compound[.]usb_pie_1[.]pie_lpm_hird_hw$} \
++    -to {^u_hub_compound[.]usb_ep0_hub_descr_1[.]ep0_mem\[13\]\[3:0\]$} \
++    -tx_clock {USB_UTMI_CLK} -rx_clock {USB_AXI_CLK} \
++    -module $usb_cdc_top -status waived \
++    -message {Reviewed: firmware reads HIRD only after the LPM L1 request interrupt, when it is stable. https://github.com/chipsalliance/usb2/issues/109}
++
++# =============================================================================
++# UTMI transmit mode selection
++# =============================================================================
++
++# Confirmed in GH Issue https://github.com/chipsalliance/usb2/issues/134#issuecomment-7312947041
++# Caution reconvergence_83435: TX data-valid, connect, wake, and PHY test-mode controls meet at UTMI TXVALID.
++# Waiver reason: packet TX, wake signaling, and test signaling are separate PIE modes, not fields of one transaction.
++cdc report item -regexp -scheme reconvergence \
++    -from {^u_hub_compound[.]usb_synchronizer_1[.](usbreg_phy_test_mode_toggle_sss|(u_epinfo_txdata_valid_sync|u_dev_connect_sync|u_lpmremotewakeup_sync|u_remotewakeup_sync)[.]u_sync_2[.]gen_generic[.]u_impl_generic[.]q_o)$} \
++    -to {^u_hub_compound[.]usb_pie_1[.]utmi_txvalid$} \
++    -tx_clock {USB_UTMI_CLK} -rx_clock {USB_UTMI_CLK} \
++    -module $usb_cdc_top -status waived \
++    -message {Reviewed: independent transmit, connect, and wake controls do not require same-cycle arrival; PHY test signaling is selected separately. https://github.com/chipsalliance/usb2/issues/134#issuecomment-7312947041}
++
++# =============================================================================
++# ULPI logic inactive in fixed UTMI mode
++# =============================================================================
++
++# Confirmed in GH Issue https://github.com/chipsalliance/usb2/issues/134#issuecomment-7312947041
++# Caution reconvergence_65793: USB clock activity and ULPI awake meet at clock_counter_ahb.
++# Waiver reason: awake and clock activity do not need to arrive together; fixed UTMI does not use this ULPI low-power decode.
++cdc report item -regexp -scheme reconvergence \
++    -from {^u_hub_compound[.](clock_counter_usb_msb_zz|u_ulpi_awake_sync[.]u_sync_2[.]gen_generic[.]u_impl_generic[.]q_o)$} \
++    -to {^u_hub_compound[.]clock_counter_ahb$} \
++    -tx_clock {USB_AXI_CLK} -rx_clock {USB_AXI_CLK} \
++    -module $usb_cdc_top -status waived \
++    -message {Reviewed: independent awake and clock-activity indicators; the low-power decode is unused in fixed UTMI. https://github.com/chipsalliance/usb2/issues/134#issuecomment-7312947041}
++
++# Confirmed in GH Issue https://github.com/chipsalliance/usb2/issues/134#issuecomment-7312947041
++# Caution reconvergence_73063: PHY start, connect, wake, and test controls meet in the ULPI command arbiter in fixed UTMI.
++# Waiver reason: the controls are independent, and the ULPI operational FSM does not issue these commands in UTMI mode.
++cdc report item -regexp -scheme reconvergence \
++    -from {^u_hub_compound[.]usb_synchronizer_1[.](sync_phy_start_sss|usbreg_phy_test_mode_toggle_sss|(u_dev_connect_sync|u_lpmremotewakeup_sync|u_remotewakeup_sync)[.]u_sync_2[.]gen_generic[.]u_impl_generic[.]q_o)$} \
++    -to {^u_hub_compound[.]usb_pie_1[.]ulpi_arb_reg_nxt$} \
++    -tx_clock {USB_UTMI_CLK} -rx_clock {USB_UTMI_CLK} \
++    -module $usb_cdc_top -status waived \
++    -message {Reviewed: independent requests reconverge in ULPI command arbitration, which is inactive in fixed UTMI. https://github.com/chipsalliance/usb2/issues/134#issuecomment-7312947041}
++
++# Confirmed in GH PR https://github.com/chipsalliance/usb2/pull/209
++# Violation: async_reset_combo_logic. Reset (usb_axi_aresetn) and PLL lock loss (sys_utmi_clkin_lock low) are combined
++# in the asynchronous set of the UTMI clock qualifier utmi_clk_not_ok_s/_ss.
++# Waiver reason: the combination is the intended immediate clock-gate disable: any source asserts the set without a
++# utmi_clk edge, and release is synchronized by the two stages on utmi_clk (ip_xxx_3511_hs_mem_compound_structure.a.vhdl).
++# A glitch on the combined set can only assert the disable early, never release it.
++cdc report item -regexp -scheme async_reset_combo_logic \
++    -from {^(usb_axi_aresetn|sys_utmi_clkin_lock)$} \
++    -to {^u_hub_compound[.]utmi_clk_not_ok_s$} \
++    -module $usb_cdc_top -status waived \
++    -message {Reviewed: intended asynchronous assert of the UTMI clock-gate disable on reset or PLL lock loss; release is synchronized by two utmi_clk stages. https://github.com/chipsalliance/usb2/pull/209}
++
++# Confirmed in GH PR https://github.com/chipsalliance/usb2/pull/209
++# Violation: combo_logic. sys_utmi_clkin_lock is ANDed with clock_on in the clocked input of utmi_clk_not_ok_s.
++# Waiver reason: in functional mode the asynchronous set already holds both stages while the lock is low, so the clocked
++# input is sampled only after the set releases; release still needs two utmi_clk edges after the lock is high.
++cdc report item -regexp -scheme combo_logic \
++    -from {^sys_utmi_clkin_lock$} \
++    -to {^u_hub_compound[.]utmi_clk_not_ok_s$} \
++    -module $usb_cdc_top -status waived \
++    -message {Reviewed: the asynchronous set holds the qualifier while the lock is low; the clocked input only times the synchronized release. https://github.com/chipsalliance/usb2/pull/209}
+diff --git a/tools/cdc/usb_utmi_mode.sdc b/tools/cdc/usb_utmi_mode.sdc
+new file mode 100644
+index 00000000..3428d2e3
+--- /dev/null
++++ b/tools/cdc/usb_utmi_mode.sdc
+@@ -0,0 +1,22 @@
++# SPDX-License-Identifier: Apache-2.0
++#
++# Licensed under the Apache License, Version 2.0 (the "License");
++# you may not use this file except in compliance with the License.
++# You may obtain a copy of the License at
++#
++# http://www.apache.org/licenses/LICENSE-2.0
++#
++# Unless required by applicable law or agreed to in writing, software
++# distributed under the License is distributed on an "AS IS" BASIS,
++# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++# See the License for the specific language governing permissions and
++# limitations under the License.
++
++# Fixed UTMI PHY clock selection
++# ep0_mem[15][31] selects utmi_clk for the PIE when zero.
++# Runtime PHY-mode switching is outside this steady-state analysis.
++set_case_analysis 0 {u_hub_compound.usb_ep0_hub_descr_1.ep0_mem[15][31]}
++
++# Inactive ULPI low-power STP path
++# Fixed UTMI from reset cannot select the asynchronous ULPI STP mux input.
++set_case_analysis 0 {u_hub_compound.usb_pie_1.ulpi_async_mode_r}
+diff --git a/tools/rdc/README.md b/tools/rdc/README.md
+new file mode 100644
+index 00000000..fdcf418a
+--- /dev/null
++++ b/tools/rdc/README.md
+@@ -0,0 +1,20 @@
++# USB VC SpyGlass RDC Constraints and Waivers
++
++VC SpyGlass RDC collateral for `ip_xxx_3511_hs_mem_compound_wrapper`
++(`src/integration/rtl/`). Tool: VC SpyGlass RDC Y-2026.03-SP1-1. The run is
++RTL-only; no liberty (.db) cells are needed.
++
++## Files
++
++| File | Purpose |
++|---|---|
++| `usb_common.sdc` | Clocks, clock groups, scan-mode case analysis and the declared asynchronous resets/sets, shared by both modes. |
++| `usb_utmi_mode.sdc` | Steady-state UTMI mode selection (`phy_mode` = 0). |
++| `usb_ulpi_mode.sdc` | Steady-state ULPI mode selection (`phy_mode` = 1). |
++| `usb_rdc_config.tcl` | Analysis settings: RDC reporting on CDC paths and the AXI reset-to-clock assertion order. |
++| `usb_io_constraints.tcl` | Port clock and reset attributes for the AXI, SRAM, UTMI and ULPI boundaries. |
++| `usb_rdc.waivers` | Reviewed exceptions. |
++
++For each mode, read `usb_common.sdc` and the matching `usb_<mode>_mode.sdc` as
++design constraints. Source `usb_rdc_config.tcl` and `usb_io_constraints.tcl`
++before `check_rdc`, and source `usb_rdc.waivers` before reporting.
+diff --git a/tools/rdc/usb_common.sdc b/tools/rdc/usb_common.sdc
+new file mode 100644
+index 00000000..18494ef1
+--- /dev/null
++++ b/tools/rdc/usb_common.sdc
+@@ -0,0 +1,41 @@
++# SPDX-License-Identifier: Apache-2.0
++#
++# Licensed under the Apache License, Version 2.0 (the "License");
++# you may not use this file except in compliance with the License.
++# You may obtain a copy of the License at
++#
++# http://www.apache.org/licenses/LICENSE-2.0
++#
++# Unless required by applicable law or agreed to in writing, software
++# distributed under the License is distributed on an "AS IS" BASIS,
++# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++# See the License for the specific language governing permissions and
++# limitations under the License.
++
++# Define 60 MHz root clocks for setup; AXI's maximum operating frequency remains unspecified.
++create_clock -name usb_axi_aclk -period 16.666667 [get_ports usb_axi_aclk]
++create_clock -name utmi_clk -period 16.666667 [get_ports utmi_clk]
++create_clock -name ulpi_clk -period 16.666667 [get_ports ulpi_clk]
++
++# Assume no phase relationship between AXI, UTMI and ULPI clock families in this setup model.
++set_clock_groups -asynchronous -group {usb_axi_aclk} -group {utmi_clk}
++set_clock_groups -asynchronous -group {usb_axi_aclk} -group {ulpi_clk}
++set_clock_groups -asynchronous -group {utmi_clk} -group {ulpi_clk}
++
++# Analyze normal functional operation with scan mode disabled; this selects the functional PIE clock and reset.
++set_case_analysis 0 [get_ports scan_mode]
++
++# scan_pie_clk_sel only selects the PIE clock while scan_mode is 1.
++set_case_analysis 0 [get_ports scan_pie_clk_sel]
++
++# Declare the external active-low reset; AXI-synchronous release is the integration contract.
++create_reset -name usb_axi_aresetn -async -value low [get_ports usb_axi_aresetn]
++
++# u_hub_compound/reset_n (PIE reset) is not declared: with scan_mode = 0 it is the 2-flop synchronized copy of
++# usb_axi_aresetn and asserts with it (ip_xxx_3511_hs_mem_compound_structure.a.vhdl:2572-2589), so the tool infers it.
++
++# Declare independently asserting reset signals inside USB.
++# PLL lock loss asynchronously sets the UTMI clock qualifier (usb2 PR #209).
++create_reset -name usb_utmi_clkin_lock -async -value low [get_ports sys_utmi_clkin_lock]
++create_reset -name usb_clock_on_set    -async -value high -type set  [get_nets u_hub_compound/set_clock_on]
++
+diff --git a/tools/rdc/usb_io_constraints.tcl b/tools/rdc/usb_io_constraints.tcl
+new file mode 100644
+index 00000000..57f6c51c
+--- /dev/null
++++ b/tools/rdc/usb_io_constraints.tcl
+@@ -0,0 +1,72 @@
++# SPDX-License-Identifier: Apache-2.0
++#
++# Licensed under the Apache License, Version 2.0 (the "License");
++# you may not use this file except in compliance with the License.
++# You may obtain a copy of the License at
++#
++# http://www.apache.org/licenses/LICENSE-2.0
++#
++# Unless required by applicable law or agreed to in writing, software
++# distributed under the License is distributed on an "AS IS" BASIS,
++# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++# See the License for the specific language governing permissions and
++# limitations under the License.
++
++# Collect AXI-facing interfaces, policy inputs and status outputs for AXI clock assignment.
++set usb_axi_boundary_ports {}
++foreach usb_axi_pattern {combo_axi_if_* dev0_mem_axi_if_* dev1_csr_axi_if_* dev1_mem_axi_if_* combo_enable_axi_user_filtering_i combo_priv_axi_users_i* dev1_priv_axi_users_i* dev1_enable_axi_user_filtering_i dev0_usb_irq dev0_usb_fiq dev1_usb_irq dev1_usb_fiq payload_available ocp_firmware_activated} {
++    set usb_axi_matches [get_ports -quiet $usb_axi_pattern]
++    if {[sizeof_collection $usb_axi_matches] == 0} {
++        error "USB RDC: AXI boundary pattern matched no ports: $usb_axi_pattern"
++    }
++    foreach_in_collection usb_axi_port $usb_axi_matches {
++        lappend usb_axi_boundary_ports [get_object_name $usb_axi_port]
++    }
++}
++
++# Collect SRAM ports separately from AXI interfaces that share the dev*_mem_* prefix.
++set usb_sram_boundary_ports {}
++foreach_in_collection usb_sram_port [get_ports {dev0_mem_* dev1_mem_*}] {
++    set usb_sram_name [get_object_name $usb_sram_port]
++    # The SRAM address prefix also matches dev*_mem_axi_if_*.
++    if {![string match "*_axi_if_*" $usb_sram_name]} {
++        lappend usb_sram_boundary_ports $usb_sram_name
++    }
++}
++if {[llength $usb_sram_boundary_ports] == 0} {
++    error "USB RDC: SRAM boundary matched no ports"
++}
++
++# Assign AXI-facing ports to the AXI clock domain within the USB wrapper.
++set_constraints_scope -module ip_xxx_3511_hs_mem_compound_wrapper
++define_attribute -name usb_axi_boundary
++set_clock_attribute usb_axi_boundary -clock_objects usb_axi_aclk
++set_reset_attribute usb_axi_boundary -reset_objects usb_axi_aresetn
++apply_attribute usb_axi_boundary -objects $usb_axi_boundary_ports
++
++# Associate the external reset input with AXI for its synchronous-release contract.
++define_attribute -name usb_axi_reset_source
++set_clock_attribute usb_axi_reset_source -clock_objects usb_axi_aclk
++apply_attribute usb_axi_reset_source -objects usb_axi_aresetn
++
++# Assign SRAM interface ports to AXI without adding reset or retention assumptions.
++define_attribute -name usb_sram_boundary
++set_clock_attribute usb_sram_boundary -clock_objects usb_axi_aclk
++apply_attribute usb_sram_boundary -objects $usb_sram_boundary_ports
++
++# UTMI shares the USB core reset domain. The reset remains asynchronous to
++# utmi_clk, so RDC still checks the AXI-reset-to-UTMI-clock relationship.
++define_attribute -name usb_utmi_boundary
++set_clock_attribute usb_utmi_boundary -clock_objects utmi_clk
++set_reset_attribute usb_utmi_boundary -reset_objects usb_axi_aresetn
++apply_attribute usb_utmi_boundary -objects {utmi_rxdata* utmi_rxvalid utmi_rxactive utmi_rxerror utmi_txdata* utmi_txvalid utmi_txready utmi_xcvrselect utmi_termselect utmi_opmode* utmi_linestate* utmi_vcontrol* utmi_vstatus*}
++
++# ULPI shares the USB core reset domain. The reset remains asynchronous to
++# ulpi_clk, so RDC still checks the AXI-reset-to-ULPI-clock relationship.
++define_attribute -name usb_ulpi_boundary
++set_clock_attribute usb_ulpi_boundary -clock_objects ulpi_clk
++set_reset_attribute usb_ulpi_boundary -reset_objects usb_axi_aresetn
++apply_attribute usb_ulpi_boundary -objects {ulpi_rxdata* ulpi_txdata* ulpi_txenable ulpi_dir ulpi_stp ulpi_nxt}
++end_constraints_scope
++
++puts "USB RDC I/O constraints: AXI=[llength $usb_axi_boundary_ports], SRAM=[llength $usb_sram_boundary_ports] clock-associated ports"
+diff --git a/tools/rdc/usb_rdc.waivers b/tools/rdc/usb_rdc.waivers
+new file mode 100644
+index 00000000..2174d45d
+--- /dev/null
++++ b/tools/rdc/usb_rdc.waivers
+@@ -0,0 +1,47 @@
++# SPDX-License-Identifier: Apache-2.0
++#
++# Licensed under the Apache License, Version 2.0 (the "License");
++# you may not use this file except in compliance with the License.
++# You may obtain a copy of the License at
++#
++# http://www.apache.org/licenses/LICENSE-2.0
++#
++# Unless required by applicable law or agreed to in writing, software
++# distributed under the License is distributed on an "AS IS" BASIS,
++# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++# See the License for the specific language governing permissions and
++# limitations under the License.
++
++# The Hub implements only its IN endpoint. OUT endpoint 1 is unused, so RTL
++# intentionally ties ep_rst_n(1) low and permanently holds its registers in reset.
++waive_rdc -add usb_unused_hub_out_endpoint_reset -tag SETUP_RESET_CONSTANT_ACTIVE -filter {NetName == u_hub_compound/ep_rst_n[1]} -comment {The Hub implements only its IN endpoint. OUT endpoint 1 is unused, so RTL intentionally ties ep_rst_n(1) low and holds its registers in reset.}
++
++# Confirmed in GH Issue https://github.com/chipsalliance/usb2/issues/65 (designer fix: https://github.com/chipsalliance/usb2/pull/60)
++# Violation: RDC_CORRUPT_OBSERVED. The set_clock_on wake event asynchronously sets clock_on (usb_clock_on_set), which is
++# sampled by utmi_clk_not_ok_s in the utmi_clk domain while that clock may be running.
++# Waiver reason: PR #60 made this an intentional asynchronous wake captured only by the 2-flop synchronizer
++# utmi_clk_not_ok_s -> utmi_clk_not_ok_ss (ip_xxx_3511_hs_mem_compound_structure.a.vhdl:2626-2648); utmi_clk_not_ok_s
++# has no other load, and only utmi_clk_not_ok_ss drives the UTMI clock gate (line 2541).
++waive_rdc -add usb_clock_on_wake_2ff_sync -tag RDC_CORRUPT_OBSERVED -filter {SrcObject == u_hub_compound/clock_on/Q && DestObject == u_hub_compound/utmi_clk_not_ok_s/Q} -comment {Reviewed: intentional async clock_on wake (usb2 PR #60) captured only by the 2-flop synchronizer utmi_clk_not_ok_s -> utmi_clk_not_ok_ss, which alone drives the UTMI clock gate. https://github.com/chipsalliance/usb2/issues/65}
++
++# Confirmed in GH Issue https://github.com/chipsalliance/usb2/issues/134#issuecomment-7312947041 (same reviewed wake cone as the CDC async_reset_no_sync waivers)
++# set_clock_on is an intentional asynchronous wake OR tree: a glitch can only set clock_on and reload clk_off_counter, adding CLOCKOFF_CYCLE clock-on time.
++set usb_clock_request_waiver_reason {The clock request must work while the USB clock is stopped. Waiting for a clock edge would leave the device stuck. A glitch only causes an extra clock request (extra clock-on time set by CLOCKOFF_CYCLE), which is acceptable. https://github.com/chipsalliance/usb2/issues/134}
++
++waive_rdc -add usb_clk_off_counter_wakeup_glitch -tag INTEGRITY_RESET_GLITCH -msg {*Set pin of sequential element u_hub_compound/clk_off_counter/Q* is driven by combinational logic*} -comment $usb_clock_request_waiver_reason
++
++waive_rdc -add usb_clock_on_wakeup_glitch -tag INTEGRITY_RESET_GLITCH -msg {*Set pin of sequential element u_hub_compound/clock_on/Q is driven by combinational logic*} -comment $usb_clock_request_waiver_reason
++
++# Confirmed in GH PR https://github.com/chipsalliance/usb2/pull/209
++# Violation: RDC_CLOCK_CORRUPT_OBSERVED. utmi_clk_not_ok_ss is set asynchronously by reset, sys_utmi_clkin_lock low or
++# clock_on low and drives the disable of u_utmi_clk_gate, so the tool treats its assertion as possible clock-network corruption.
++# Waiver reason: this is the intended immediate clock-gate disable. The latch-based usb_and_icg updates its enable only while
++# utmi_clk is low, so the disable cannot truncate a high pulse already in progress; the gate closes in the next low phase.
++# UTMI mode only: the ULPI mode SDC holds sys_utmi_clkin_lock low, so this waiver is unused in ULPI runs.
++waive_rdc -add usb_utmi_clk_gate_async_disable -tag RDC_CLOCK_CORRUPT_OBSERVED -filter {SrcObject == u_hub_compound/utmi_clk_not_ok_ss/Q} -comment {Reviewed: intended immediate disable of the latch-based UTMI clock gate on reset, PLL lock loss or clock off; the gate closes only in the utmi_clk low phase. https://github.com/chipsalliance/usb2/pull/209}
++
++# Confirmed in GH PR https://github.com/chipsalliance/usb2/pull/209
++# Warning: SETUP_RESET_SENSE_SANITY on u_hub_compound/clock_on/Q, where set_reset_sense stops usb_clock_on_set (usb_rdc_config.tcl).
++# Waiver reason: the stop is intentional. usb_clock_on_set only drives clock_on high, which can only release the UTMI clock
++# qualifier; the resets that set the qualifier (usb_axi_aresetn, usb_utmi_clkin_lock) are not stopped.
++waive_rdc -add usb_clock_on_set_sense_stop -tag SETUP_RESET_SENSE_SANITY -filter {ObjectName == u_hub_compound/clock_on/Q} -comment {Reviewed: usb_clock_on_set only drives clock_on high, which releases the UTMI clock qualifier; asserting resets are not stopped. https://github.com/chipsalliance/usb2/pull/209}
+diff --git a/tools/rdc/usb_rdc_config.tcl b/tools/rdc/usb_rdc_config.tcl
+new file mode 100644
+index 00000000..bb56cf3d
+--- /dev/null
++++ b/tools/rdc/usb_rdc_config.tcl
+@@ -0,0 +1,25 @@
++# SPDX-License-Identifier: Apache-2.0
++#
++# Licensed under the Apache License, Version 2.0 (the "License");
++# you may not use this file except in compliance with the License.
++# You may obtain a copy of the License at
++#
++# http://www.apache.org/licenses/LICENSE-2.0
++#
++# Unless required by applicable law or agreed to in writing, software
++# distributed under the License is distributed on an "AS IS" BASIS,
++# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++# See the License for the specific language governing permissions and
++# limitations under the License.
++
++# Include reset corruption between different clock domains in analysis runs.
++configure_rdc_corrupt -report_rdc_on_cdc true
++
++# Integration requirement: gate usb_axi_aclk before asserting usb_axi_aresetn
++# and keep the clock gated throughout reset assertion. This protects the SRAM
++# and other deeper reset domains from observing reset while their clock is active.
++set_rdc_define_assertion_sequence -from_reset {usb_axi_aresetn} -to_clock {usb_axi_aclk}
++
++# usb_clock_on_set only drives clock_on high (wake). From clock_on it can only release the UTMI clock qualifier, never set it;
++# the qualifier is set by reset, sys_utmi_clkin_lock low, or clock_on low (ip_xxx_3511_hs_mem_compound_structure.a.vhdl, usb2 PR #209).
++set_reset_sense -reset {usb_clock_on_set} u_hub_compound/clock_on/Q
+diff --git a/tools/rdc/usb_ulpi_mode.sdc b/tools/rdc/usb_ulpi_mode.sdc
+new file mode 100644
+index 00000000..fa30333c
+--- /dev/null
++++ b/tools/rdc/usb_ulpi_mode.sdc
+@@ -0,0 +1,17 @@
++# SPDX-License-Identifier: Apache-2.0
++#
++# Licensed under the Apache License, Version 2.0 (the "License");
++# you may not use this file except in compliance with the License.
++# You may obtain a copy of the License at
++#
++# http://www.apache.org/licenses/LICENSE-2.0
++#
++# Unless required by applicable law or agreed to in writing, software
++# distributed under the License is distributed on an "AS IS" BASIS,
++# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++# See the License for the specific language governing permissions and
++# limitations under the License.
++
++# Analyze the steady-state ULPI mode by selecting ulpi_clk at the PHY clock mux.
++set_case_analysis 1 [get_pins u_hub_compound/usb_ep0_hub_descr_1/hub_phy_mode]
++set_case_analysis 1 [get_pins u_hub_compound/usb_synchronizer_1/phy_mode]
+diff --git a/tools/rdc/usb_utmi_mode.sdc b/tools/rdc/usb_utmi_mode.sdc
+new file mode 100644
+index 00000000..d0f9afcc
+--- /dev/null
++++ b/tools/rdc/usb_utmi_mode.sdc
+@@ -0,0 +1,17 @@
++# SPDX-License-Identifier: Apache-2.0
++#
++# Licensed under the Apache License, Version 2.0 (the "License");
++# you may not use this file except in compliance with the License.
++# You may obtain a copy of the License at
++#
++# http://www.apache.org/licenses/LICENSE-2.0
++#
++# Unless required by applicable law or agreed to in writing, software
++# distributed under the License is distributed on an "AS IS" BASIS,
++# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++# See the License for the specific language governing permissions and
++# limitations under the License.
++
++# Analyze the steady-state UTMI mode by selecting utmi_clk at the PHY clock mux.
++set_case_analysis 0 [get_pins u_hub_compound/usb_ep0_hub_descr_1/hub_phy_mode]
++set_case_analysis 0 [get_pins u_hub_compound/usb_synchronizer_1/phy_mode]

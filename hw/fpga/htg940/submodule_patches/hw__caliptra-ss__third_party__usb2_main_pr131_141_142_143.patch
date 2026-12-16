@@ -1,0 +1,571 @@
+diff --git a/src/integration/rtl/ip_xxx_3511_hs_mem_compound_wrapper.sv b/src/integration/rtl/ip_xxx_3511_hs_mem_compound_wrapper.sv
+index 31e6bde..dd67818 100755
+--- a/src/integration/rtl/ip_xxx_3511_hs_mem_compound_wrapper.sv
++++ b/src/integration/rtl/ip_xxx_3511_hs_mem_compound_wrapper.sv
+@@ -620,7 +620,7 @@ module ip_xxx_3511_hs_mem_compound_wrapper
+     //.C_PLL_ENABLE(1'b0),   // FALSE: no on-chip PLL
+     // C_PLL_DIVIDER left at the IP default: C_PLL_ENABLE is FALSE
+     .C_ULPI_SUPPORT(1'b1), // TRUE
+-    .C_UTMI_SUPPORT(1'b1), // TRUE
++    .C_UTMI_SUPPORT(1'b0), // FALSE
+     .C_EXTEND_TX_DELAY(1'b1), // TRUE
+     .G_SIM_CHIRP_TIMERS(G_SIM_CHIRP_TIMERS)
+   ) u_hub_compound (
+diff --git a/src/usb_hub_composite_device/RTL/RTL/usb_dma.m.vhdl b/src/usb_hub_composite_device/RTL/RTL/usb_dma.m.vhdl
+index 49304ea..97875ce 100644
+--- a/src/usb_hub_composite_device/RTL/RTL/usb_dma.m.vhdl
++++ b/src/usb_hub_composite_device/RTL/RTL/usb_dma.m.vhdl
+@@ -69,6 +69,7 @@ port (
+       sync_busreset:              in  std_logic;
+       
+       dma_skipdev_selected:       out integer range 0 to C_NBDEV_SW-1;
++      dma_skip_ongoing:           out std_logic;
+ 
+       -- from fs_reg module
+       usbreg_setup:               in  std_logic;
+@@ -180,7 +181,8 @@ begin
+       dma_set_toggle          <= '0';
+       dma_clear_toggle        <= '0';
+       epinfo_txdata_valid     <= '0'; 
+-      skip_dev                <= 0;   
++      skip_dev                <= 0;
++      dma_skip_ongoing        <= '0';   
+       
+     elsif hclk'event and hclk = '1' then
+       var_data    := data;
+@@ -203,6 +205,7 @@ begin
+           word_number       <= 0;
+           var_pointer       := 0;
+           var_clear_active  := FALSE;
++          dma_skip_ongoing  <= '0';
+           setup_not_cleared <= usbreg_setup_int;
+           if usbreg_ep_skip(skip_ep) = '1' then
+             var_clear_active := TRUE;
+@@ -224,9 +227,10 @@ begin
+             dma_write          <= '0';
+             dma_state          <= READ_EPINFO;
+           elsif var_clear_active then
+-            dma_req   <= '1';
+-            dma_write <= '0';
+-            dma_state <= READ_EPINFO_SKIP;
++            dma_req            <= '1';
++            dma_write          <= '0';
++            dma_skip_ongoing   <= '1';
++            dma_state          <= READ_EPINFO_SKIP;
+           end if;
+ 
+         when READ_EPINFO_SKIP =>
+@@ -239,6 +243,7 @@ begin
+               epinfo_req_delayed    <= '0';
+               dma_req               <= '1';
+               dma_write             <= '0';
++              dma_skip_ongoing      <= '0';
+               dma_state             <= READ_EPINFO;
+             else
+               dma_req               <= '1';
+@@ -1054,9 +1059,10 @@ begin
+             epinfo_req_delayed <= '1';
+           end if;
+           if dma_gnt = '1' then
+-            dma_req   <= '0';
+-            dma_write <= '0';
+-            dma_state <= IDLE;
++            dma_req          <= '0';
++            dma_write        <= '0';
++            dma_skip_ongoing <= '0';
++            dma_state        <= IDLE;
+           end if;
+ 
+         when others => -- WAIT_ON_ENDTRANSFER_NO_UPDATE
+diff --git a/src/usb_hub_composite_device/RTL/RTL/usb_ocp_recovery_post_sync_arb.m.vhdl b/src/usb_hub_composite_device/RTL/RTL/usb_ocp_recovery_post_sync_arb.m.vhdl
+index b593509..da8ccb0 100644
+--- a/src/usb_hub_composite_device/RTL/RTL/usb_ocp_recovery_post_sync_arb.m.vhdl
++++ b/src/usb_hub_composite_device/RTL/RTL/usb_ocp_recovery_post_sync_arb.m.vhdl
+@@ -206,9 +206,10 @@ architecture rtl of usb_ocp_recovery_post_sync_arb is
+   signal incoming_is_ocp_c : std_logic;
+   signal ep0_ocp_owner_r : std_logic;
+   signal dev0_ep0_req_c : std_logic;
+-  signal ocp_resp_sel_c : std_logic;
+   signal replacement_stall_r : std_logic;
+   signal wire_ocp_r : std_logic;
++  signal epinfo_sync_valid_r : std_logic;
++  signal epinfo_sync_txdata_valid_r : std_logic;
+   signal wire_dma_r : std_logic;
+   signal dma_valid_seen_r : std_logic;
+   signal dma_epnr_r : std_logic_vector(3 downto 0);
+@@ -379,11 +380,6 @@ architecture rtl of usb_ocp_recovery_post_sync_arb is
+                                    (sync_sieint_epinfo_setup_i = '0') and
+                                    (ep0_ocp_owner_r = '1') and
+                                    (ocp_teardown_c = '0') else '0';
+-    ocp_resp_sel_c <= '0' when (sync_sieint_epinfo_req_i = '1') and
+-                                   (sync_sieint_epinfo_setup_i = '1') else
+-                      '1' when (wire_ocp_r = '1') or
+-                               (ocp_stage_accept_c = '1')
+-                                else '0';
+ 
+     -- OCP-recovery class match on the captured SETUP (little-endian, USB 2.0
+     -- Sec 9.3 Tbl 9-2; OCP Recovery v1.1 Sec 8.5).
+@@ -1501,87 +1497,81 @@ architecture rtl of usb_ocp_recovery_post_sync_arb is
+ 
+     -- ------------------------------------------------------------------
+     -- Response bundle toward the synchronizer / SIE.
+-    -- SETUP and all legacy requests use DMA response metadata. Only retained
+-    -- OCP EP0 DATA/STATUS/PING transactions select the local response.
++    -- Request-edge valid decisions accompany the newly registered owner and
++    -- snapshot. The wide buses select only by the retained transaction owner.
+     -- ------------------------------------------------------------------
++    epinfo_sync_valid_o <= epinfo_sync_valid_r;
++    epinfo_sync_txdata_valid_o <= epinfo_sync_txdata_valid_r;
++
+     epinfo_valid_clk_proc : process (hclk, hresetn)
+     begin
+       if hresetn = '0' then
+-        epinfo_sync_valid_o <= '0';
++        epinfo_sync_valid_r <= '0';
+       elsif rising_edge(hclk) then
+-        if (ocp_resp_sel_c = '1') and (dev0_ep0_req_c = '1') then
+-          epinfo_sync_valid_o <= rsp_live_valid_c;
+-        elsif ocp_resp_sel_c = '1' then
+-          epinfo_sync_valid_o <= rsp_snap_valid_r;
++        if (sync_sieint_epinfo_req_i = '1') and
++           (sync_sieint_epinfo_setup_i = '1') then
++          epinfo_sync_valid_r <= epinfo_sync_valid_dma;
++        elsif ocp_stage_accept_c = '1' then
++          epinfo_sync_valid_r <= rsp_live_valid_c;
++        elsif wire_ocp_r = '1' then
++          epinfo_sync_valid_r <= rsp_snap_valid_r;
+         else
+-          epinfo_sync_valid_o <= epinfo_sync_valid_dma;
++          epinfo_sync_valid_r <= epinfo_sync_valid_dma;
+         end if;
+       end if;
+     end process epinfo_valid_clk_proc;
+ 
+     epinfo_sync_active_o <=
+-        rsp_live_active_c       when (ocp_resp_sel_c = '1')
+-                                      and (dev0_ep0_req_c = '1') else
+-        rsp_snap_active_r       when (ocp_resp_sel_c = '1') else
++        rsp_snap_active_r       when (wire_ocp_r = '1') else
+         epinfo_sync_active_dma;
+ 
+     epinfo_sync_disabled_o <=
+-        rsp_live_disabled_c when (ocp_resp_sel_c = '1')
+-                                 and (dev0_ep0_req_c = '1') else
+-        rsp_snap_disabled_r when (ocp_resp_sel_c = '1') else
++        rsp_snap_disabled_r when (wire_ocp_r = '1') else
+         epinfo_sync_disabled_dma;
+ 
+     epinfo_sync_toggle_o <=
+-        rsp_live_toggle_c when (ocp_resp_sel_c = '1')
+-                              and (dev0_ep0_req_c = '1') else
+-        rsp_snap_toggle_r when (ocp_resp_sel_c = '1') else
++        rsp_snap_toggle_r when (wire_ocp_r = '1') else
+         epinfo_sync_toggle_dma;
+ 
+     epinfo_sync_stall_o <=
+-        rsp_live_stall_c when (ocp_resp_sel_c = '1')
+-                             and (dev0_ep0_req_c = '1') else
+-        rsp_snap_stall_r when (ocp_resp_sel_c = '1') else
++        rsp_snap_stall_r when (wire_ocp_r = '1') else
+         epinfo_sync_stall_dma;
+ 
+     epinfo_sync_iso_o <=
+-        rsp_live_iso_c when (ocp_resp_sel_c = '1')
+-                           and (dev0_ep0_req_c = '1') else
+-        rsp_snap_iso_r when (ocp_resp_sel_c = '1') else
++        rsp_snap_iso_r when (wire_ocp_r = '1') else
+         epinfo_sync_iso_dma;
+ 
+     epinfo_sync_ratefeedbackmode_o <=
+-        rsp_live_ratefeedback_c when (ocp_resp_sel_c = '1')
+-                                    and (dev0_ep0_req_c = '1') else
+-        rsp_snap_ratefeedback_r when (ocp_resp_sel_c = '1') else
++        rsp_snap_ratefeedback_r when (wire_ocp_r = '1') else
+         epinfo_sync_ratefeedbackmode_dma;
+ 
+     epinfo_sync_nbytes_o <=
+-        rsp_live_nbytes_c when (ocp_resp_sel_c = '1')
+-                              and (dev0_ep0_req_c = '1') else
+-        rsp_snap_nbytes_r when (ocp_resp_sel_c = '1') else
++        rsp_snap_nbytes_r when (wire_ocp_r = '1') else
+         epinfo_sync_nbytes_dma;
+ 
+     epinfo_sync_maxpacket_o <=
+-        rsp_live_maxpacket_c when (ocp_resp_sel_c = '1')
+-                                 and (dev0_ep0_req_c = '1') else
+-        rsp_snap_maxpacket_r when (ocp_resp_sel_c = '1') else
++        rsp_snap_maxpacket_r when (wire_ocp_r = '1') else
+         epinfo_sync_maxpacket_dma;
+ 
+     epinfo_sync_txdata_o <=
+         tx_buf_r(to_integer(tx_bytes_sent_r) / BYTES_PER_BEAT)
+-          when (ocp_resp_sel_c = '1') and (tx_beat_valid_c = '1') else
+-        (others => '0') when (ocp_resp_sel_c = '1') else
++          when (wire_ocp_r = '1') else
+         epinfo_sync_txdata_dma;
+ 
+     tx_valid_clk_proc : process (hclk, hresetn)
+     begin
+       if hresetn = '0' then
+-        epinfo_sync_txdata_valid_o <= '0';
++        epinfo_sync_txdata_valid_r <= '0';
+       elsif rising_edge(hclk) then
+-        if ocp_resp_sel_c = '1' then
+-          epinfo_sync_txdata_valid_o <= tx_beat_valid_c;
++        if (sync_sieint_epinfo_req_i = '1') and
++           (sync_sieint_epinfo_setup_i = '1') then
++          epinfo_sync_txdata_valid_r <= epinfo_sync_txdata_valid_dma;
++        elsif ocp_stage_accept_c = '1' then
++          epinfo_sync_txdata_valid_r <= '0';
++        elsif wire_ocp_r = '1' then
++          epinfo_sync_txdata_valid_r <= tx_beat_valid_c;
+         else
+-          epinfo_sync_txdata_valid_o <= epinfo_sync_txdata_valid_dma;
++          epinfo_sync_txdata_valid_r <= epinfo_sync_txdata_valid_dma;
+         end if;
+       end if;
+     end process tx_valid_clk_proc;
+@@ -1590,6 +1580,61 @@ architecture rtl of usb_ocp_recovery_post_sync_arb is
+     -- Safety properties (simulation-only).
+     -- ------------------------------------------------------------------
+     -- pragma translate_off
++    response_valid_assertions_blk : block
++      signal check_r, check_owner_r : boolean;
++      signal valid_r, tx_valid_r, owner_r : std_logic;
++    begin
++    response_valid_assertions_proc : process (hclk, hresetn)
++    begin
++      if hresetn = '0' then
++        check_r <= false;
++        check_owner_r <= false;
++        valid_r <= '0';
++        tx_valid_r <= '0';
++        owner_r <= '0';
++      elsif rising_edge(hclk) then
++        if check_r then
++          assert (epinfo_sync_valid_r = valid_r) and
++                 (epinfo_sync_txdata_valid_r = tx_valid_r)
++            report "post_sync_arb: request-edge response-valid priority mismatch"
++            severity failure;
++        end if;
++        if check_owner_r then
++          assert wire_ocp_r = owner_r
++            report "post_sync_arb: request did not update published response owner"
++            severity failure;
++        end if;
++        check_r <= true;
++        valid_r <= epinfo_sync_valid_dma;
++        tx_valid_r <= epinfo_sync_txdata_valid_dma;
++        if not ((sync_sieint_epinfo_req_i = '1') and
++                (sync_sieint_epinfo_setup_i = '1')) then
++          if ocp_stage_accept_c = '1' then
++            valid_r <= rsp_live_valid_c;
++            tx_valid_r <= '0';
++          elsif wire_ocp_r = '1' then
++            valid_r <= rsp_snap_valid_r;
++            tx_valid_r <= tx_beat_valid_c;
++          end if;
++        end if;
++        check_owner_r <= sync_sieint_epinfo_req_i = '1';
++        owner_r <= '0';
++        if (ocp_stage_accept_c = '1') and (sync_busreset = '0') and
++           (ocp_teardown_c = '0') then
++          owner_r <= '1';
++        end if;
++        if sync_sieint_epinfo_req_i = '1' then
++          assert tx_advance_c = '0'
++            report "post_sync_arb: request advanced the retained IN cursor"
++            severity failure;
++        end if;
++        assert to_integer(tx_bytes_sent_r) / BYTES_PER_BEAT < TX_PACKET_BEATS
++          report "post_sync_arb: retained IN read index exceeds packet storage"
++          severity failure;
++      end if;
++    end process response_valid_assertions_proc;
++    end block response_valid_assertions_blk;
++
+     data_sequence_assertions_blk : block
+       signal expected_in_r : std_logic;
+       signal expected_out_r : std_logic;
+@@ -1987,7 +2032,7 @@ architecture rtl of usb_ocp_recovery_post_sync_arb is
+           if (unsigned(pie_dev_selected_i) = to_unsigned(C_HUB_SEL, 2)) or
+              (unsigned(pie_dev_selected_i) = to_unsigned(C_DEV1_SEL, 2)) then
+             if sync_sieint_epinfo_req_i = '1' then
+-              assert (dma_req_forward_c = '1') and (ocp_resp_sel_c = '0') and
++              assert (dma_req_forward_c = '1') and (ocp_stage_accept_c = '0') and
+                      ((setup_pkt_vld_c = '0') or (st = T_META_WAIT))
+                 report "post_sync_arb: unrelated device traffic entered recovery"
+                 severity failure;
+@@ -1999,8 +2044,8 @@ architecture rtl of usb_ocp_recovery_post_sync_arb is
+               severity failure;
+           end if;
+           if sync_sieint_epinfo_setup_i = '1' then
+-            assert ocp_resp_sel_c = '0'
+-              report "post_sync_arb: SETUP selected a stalled OCP response"
++            assert ocp_stage_accept_c = '0'
++              report "post_sync_arb: SETUP was accepted as an OCP stage"
+               severity failure;
+           end if;
+           if (fw_protocol_error_req_i = '1') and (new_setup_c = '1') then
+@@ -2070,15 +2115,15 @@ architecture rtl of usb_ocp_recovery_post_sync_arb is
+               report "post_sync_arb: oversized OUT request reached downstream"
+               severity failure;
+           end if;
+-          if (st = T_PROT_STALL) and (ocp_resp_sel_c = '1')
++          if (st = T_PROT_STALL)
+              and (sync_sieint_epinfo_setup_i = '0') then
+-            if dev0_ep0_req_c = '1' then
++            if ocp_stage_accept_c = '1' then
+               assert (rsp_live_valid_c = '1') and
+                      (rsp_live_active_c = '0') and
+                      (rsp_live_stall_c = '1')
+                 report "post_sync_arb: persistent protocol STALL live response invalid"
+                 severity failure;
+-            else
++            elsif wire_ocp_r = '1' then
+               assert (rsp_snap_valid_r = '1') and
+                      (rsp_snap_active_r = '0') and
+                      (rsp_snap_stall_r = '1')
+diff --git a/src/usb_hub_composite_device/RTL/RTL/usb_pie.m.vhdl b/src/usb_hub_composite_device/RTL/RTL/usb_pie.m.vhdl
+index 93eb2b3..94be1b8 100644
+--- a/src/usb_hub_composite_device/RTL/RTL/usb_pie.m.vhdl
++++ b/src/usb_hub_composite_device/RTL/RTL/usb_pie.m.vhdl
+@@ -830,17 +830,17 @@ function crc5_data16
+          v_maxpacket := to_unsigned(1024,15);
+       end case;
+       if epinfo_maxpacket = "11" and iso_in_pending_r = '1' then  -- High-Bandwidth Iso IN
+-         if epinfo_nbytes(11 downto 10) = "11" then -- corner case: 3 transactions of 1024 bytes each, lsb (9 downto 0) are ignored
++         if epinfo_nbytes(11 downto 10) = "11" then -- corner case: 3 transactions of 1024 bytes each, lsb (9 downto 0) are ignored.
+             return v_maxpacket; --1024 bytes
+-         elsif iso_transact_cnt_down = "00" then -- last transaction or single transaction
++         elsif (iso_transact_cnt_down = "00") and ((unsigned(epinfo_nbytes) = 0) or (epinfo_nbytes(9 downto 0) /= "0000000000")) then -- last short or zero-length transaction
+             return "00000" & unsigned(epinfo_nbytes(9 downto 0)); -- max 1023 bytes
+          else   -- first transactions
+             return v_maxpacket; --1024 bytes
+          end if;
+       elsif epinfo_maxpacket = "11" and iso_out_pending_r = '1' then  -- High-Bandwidth Iso OUT
+-         if epinfo_nbytes(11 downto 10) = "11" then -- corner case: 3 transactions of 1024 bytes each, lsb (9 downto 0) are ignored
++         if epinfo_nbytes(11 downto 10) = "11" then -- corner case: 3 transactions of 1024 bytes each, lsb (9 downto 0) are ignored.
+             return v_maxpacket; --1024 bytes
+-         elsif iso_transact_cnt_down = "00" and iso_mdata_cnt_up /="00"  then -- last transaction
++         elsif iso_transact_cnt_down = "00" and iso_mdata_cnt_up /= "00"  then -- last transaction
+             return "00000" & unsigned(epinfo_nbytes(9 downto 0)); -- max 1023 bytes
+          else   -- first transactions or single transaction ( 1 single transaction of 1024 bytes is accepted)
+             return v_maxpacket; --1024 bytes
+@@ -3511,7 +3511,8 @@ begin
+       -- IN Packet handling:
+        -- if USB_DATAWIDTH=128 bits,MAX_DATA_BYTE_CNT_LSB = 15, only 4 lsb of data_byte_cnt must be = 0b1111
+        -- txready set at '1' is taken into accound via data_byte_cnt -- > avoid double pulses on txdata_req in HS when bitstuffing
+-      if to_integer(data_byte_cnt(log2(USB_DATAWIDTH_IN_BYTES)-1 downto 0))= MAX_DATA_BYTE_CNT_LSB-1 and
++      if (packet_handling_state_r = USB_PROT_IN_TX_DATA_PACKET) and
++         to_integer(data_byte_cnt(log2(USB_DATAWIDTH_IN_BYTES)-1 downto 0))= MAX_DATA_BYTE_CNT_LSB-1 and
+          ("000" &  data_byte_cnt) < (packetsize-2) and txready = '1' then
+       -- DOC: txdata_req_r <= '1' if data_byte_cnt = 15, 31, 47,... for USB_DATAWIDTH_IN_BYTES=16
+          txdata_req_r <= '1'; -- a full word of width "USB_DATAWIDTH" is requested by the PIE
+@@ -3579,7 +3580,7 @@ begin
+         
+         DevAddrEnabled      := FALSE;
+         var_nb_physep       := (others => '0');
+-        for i in 0 to C_NBDEV-1 loop
++        for i in C_NBDEV-1 downto 0 loop --In case FW makes a mistake and USB addresses are the same, make sure to select DEV0.
+           for j in 0 to 6 loop
+             var_address1(j) := usbreg_usbaddress(i*7+j);
+             var_address2(j) := usbreg_usbaddress_tmp(i*7+j);
+@@ -3871,7 +3872,7 @@ pie_txdata_fetched        <= txdata_fetched;
+ pie_rxdata                <= data_fifo_rx_r;
+ 
+ counter_packet_clk_proc : process (pie_clk, reset_n)
+-
++variable var_epinfo_nbytes : unsigned(11 downto 0);
+ begin
+ 
+ if reset_n = '0' then
+@@ -3897,11 +3898,14 @@ elsif pie_clk'event and pie_clk ='1'then
+    if clear_iso_transact_cnt_down  = '1' then
+       iso_transact_cnt_down  <= (others => '0');
+    elsif load_iso_transact_cnt_down  = '1' then
+-      if unsigned( epinfo_nbytes(11 downto 10)) = "11" then
+-      -- special case: nr of bytes for this ep = 3072 bytes (3 transactions of 1024 bytes each)
++      if unsigned(epinfo_nbytes) > to_unsigned(3072,15) then
++         -- This part is only triggered if epinfo_nbytes contains a value greater than 3072
+          iso_transact_cnt_down  <= "10"; -- 3 transactions only.
++      elsif unsigned(epinfo_nbytes(11 downto 0)) > to_unsigned(0,12) then
++         var_epinfo_nbytes      := unsigned(epinfo_nbytes(11 downto 0)) - to_unsigned(1,12);
++         iso_transact_cnt_down  <= var_epinfo_nbytes(11 downto 10);
+       else
+-         iso_transact_cnt_down  <= unsigned( epinfo_nbytes(11 downto 10));
++         iso_transact_cnt_down  <= "00";         
+       end if;
+    elsif decr_iso_transact_cnt_down  = '1' then
+      if iso_transact_cnt_down  /= "00" then -- decr_iso_transact_cnt_down  = '1' and iso_transact_cnt_down  = "00" should never happend
+diff --git a/src/usb_hub_composite_device/RTL/STRUCTURE/ip_xxx_3511_hs_mem_compound_structure.a.vhdl b/src/usb_hub_composite_device/RTL/STRUCTURE/ip_xxx_3511_hs_mem_compound_structure.a.vhdl
+index 14dd340..387e462 100644
+--- a/src/usb_hub_composite_device/RTL/STRUCTURE/ip_xxx_3511_hs_mem_compound_structure.a.vhdl
++++ b/src/usb_hub_composite_device/RTL/STRUCTURE/ip_xxx_3511_hs_mem_compound_structure.a.vhdl
+@@ -540,6 +540,7 @@ component usb_dma
+         sync_sieint_sentNAK          : in  std_logic;
+         sync_busreset                : in  std_logic;
+         dma_skipdev_selected         : out integer range 0 to C_NBDEV_SW-1;
++	dma_skip_ongoing             : out std_logic;
+         usbreg_setup                 : in  std_logic;
+         pie_speed                    : in  std_logic_vector( 1 downto 0);
+         usbreg_ep_list_start         : in  std_logic_vector(31 downto 8);
+@@ -1103,6 +1104,7 @@ signal usb_hubenable_s          : std_logic;
+ signal usb_hubenable_ss         : std_logic;
+ signal dma_ahb_selected         : std_logic;
+ signal dma_skipdev_selected     : integer range 0 to C_NBDEV_SW-1; --This is equal to the number of programmable devices
++signal dma_skip_ongoing         : std_logic;
+ signal upd_dev0_portreset       : std_logic;
+ signal dev0_portreset           : std_logic;
+ signal upd_dev1_portreset       : std_logic;
+@@ -1826,6 +1828,7 @@ usb_dma_1 : usb_dma
+       sync_sieint_sentNAK           => sync_sieint_sentNAK,
+       sync_busreset                 => sync_busreset,
+       dma_skipdev_selected          => dma_skipdev_selected,          --this indicates for which device the skip ep is being handled
++      dma_skip_ongoing              => dma_skip_ongoing,
+       usbreg_setup                  => usbreg_setup_to_dma,
+       pie_speed                     => sync_pie_speed,
+       usbreg_ep_list_start          => dma_ep_list_start,
+@@ -1850,15 +1853,19 @@ usb_dma_1 : usb_dma
+   dma_ep_skip_list_start <= dev0_usbreg_ep_list_start(31 downto 8) when dma_skipdev_selected = 0
+                        else dev1_usbreg_ep_list_start(31 downto 8);
+ 
+-  dma_ep_list_start <= dev0_usbreg_ep_list_start(31 downto 8) when sync_pie_dev_selected = C_NBDEV
+-                  else dev1_usbreg_ep_list_start(31 downto 8) when sync_pie_dev_selected = C_NBDEV + 1
++  dma_ep_list_start <= dev0_usbreg_ep_list_start(31 downto 8) when (dma_skip_ongoing = '0' and sync_pie_dev_selected = C_NBDEV) or
++                                                                   (dma_skip_ongoing = '1' and dma_skipdev_selected  = 0)
++                  else dev1_usbreg_ep_list_start(31 downto 8) when (dma_skip_ongoing = '0' and sync_pie_dev_selected = C_NBDEV+1) or
++                                                                   (dma_skip_ongoing = '1' and dma_skipdev_selected  = 1)
+                   else "00000000000000011" & std_logic_vector(to_unsigned(sync_pie_dev_selected, 7));
+ 
+-  dma_data_buffer_start <= dev0_usbreg_data_buffer_start(31 downto C_DALB)      when sync_pie_dev_selected = C_NBDEV
+-                      else dev1_usbreg_data_buffer_start(31 downto C_DALB) when sync_pie_dev_selected = C_NBDEV + 1
++  dma_data_buffer_start <= dev0_usbreg_data_buffer_start(31 downto C_DALB) when (dma_skip_ongoing = '0' and sync_pie_dev_selected = C_NBDEV) or
++                                                                                (dma_skip_ongoing = '1' and dma_skipdev_selected  = 0)
++                      else dev1_usbreg_data_buffer_start(31 downto C_DALB) when (dma_skip_ongoing = '0' and sync_pie_dev_selected = C_NBDEV+1) or
++                                                                                (dma_skip_ongoing = '1' and dma_skipdev_selected  = 1)
+                       else (others => '0');
+ 
+-  dma_ahb_selected <= '1' when sync_pie_dev_selected >= C_NBDEV else '0';
++  dma_ahb_selected <= '1' when (sync_pie_dev_selected >= C_NBDEV) or (dma_skip_ongoing = '1') else '0';
+ 
+   dev0_setup_received <= sync_sieint_setup_received when sync_pie_dev_selected = C_NBDEV else '0';
+ 
+@@ -1891,7 +1898,9 @@ usb_dma_1 : usb_dma
+                     else '0';
+   dev1_dma_skip_ep    <= dma_skip_ep when (dma_skipdev_selected = 1) else 0;
+ 
+-  PROC_DEV_SELECT : process(sync_pie_dev_selected, 
++  PROC_DEV_SELECT : process(sync_pie_dev_selected,
++                            dma_skip_ongoing,
++			    dma_skipdev_selected,
+                             dev0_usbreg_ep_bufinuse, 
+                             dev0_usbreg_epinfo_toggle, 
+                             dev1_usbreg_ep_bufinuse, 
+@@ -1900,16 +1909,27 @@ usb_dma_1 : usb_dma
+   begin
+     dma_ep_bufinuse_selected <= (others => '0');
+     dma_epinfo_toggle        <= (others => '0');
+-    case sync_pie_dev_selected is
+-      when 2 => --DEV1 related signals
++    if dma_skip_ongoing = '1' then
++      case dma_skipdev_selected is
++        when 1 => --DEV1 related signals
+           dma_ep_bufinuse_selected(C_DEV1_NBPHYSEP+1 downto 0) <= dev1_usbreg_ep_bufinuse;
+           dma_epinfo_toggle(C_DEV1_NBPHYSEP+1 downto 0)        <= dev1_usbreg_epinfo_toggle;
+-      when 1 => --DEV0 related signals
++        when others => --DEV0 related signals
+           dma_ep_bufinuse_selected(C_DEV0_NBPHYSEP+1 downto 0) <= dev0_usbreg_ep_bufinuse;
+           dma_epinfo_toggle(C_DEV0_NBPHYSEP+1 downto 0)        <= dev0_usbreg_epinfo_toggle;
+-      when others => --HUB related signals
++      end case;
++    else
++      case sync_pie_dev_selected is
++        when 2 => --DEV1 related signals
++          dma_ep_bufinuse_selected(C_DEV1_NBPHYSEP+1 downto 0) <= dev1_usbreg_ep_bufinuse;
++          dma_epinfo_toggle(C_DEV1_NBPHYSEP+1 downto 0)        <= dev1_usbreg_epinfo_toggle;
++        when 1 => --DEV0 related signals
++          dma_ep_bufinuse_selected(C_DEV0_NBPHYSEP+1 downto 0) <= dev0_usbreg_ep_bufinuse;
++          dma_epinfo_toggle(C_DEV0_NBPHYSEP+1 downto 0)        <= dev0_usbreg_epinfo_toggle;
++        when others => --HUB related signals
+           dma_epinfo_toggle(C_NBPHYSEP+1 downto 0)             <= hub_epinfo_toggle;
+-    end case;
++      end case;
++    end if;
+   end process PROC_DEV_SELECT;
+ 
+   proc_hub_toggle_mux : process(sync_pie_dev_selected,
+@@ -1998,8 +2018,8 @@ usb_dma_1 : usb_dma
+                     else '0';
+   dev0_dma_sent_nak <= dma_sent_NAK when sync_pie_dev_selected = C_NBDEV
+                   else '0';
+-  dev0_dma_set_int <= dma_set_int when (dma_clear_skip = '1' and dma_skipdev_selected = 0) or 
+-                                       (sync_pie_dev_selected = C_NBDEV)
++  dev0_dma_set_int <= dma_set_int when (dma_clear_skip = '1'   and dma_skipdev_selected = 0) or 
++                                       (dma_skip_ongoing = '0' and sync_pie_dev_selected = C_NBDEV)
+                  else '0';
+   dev0_dma_physepnr <= dma_physepnr when (sync_pie_dev_selected = C_NBDEV)   and
+                                          (dma_physepnr <= C_DEV0_NBPHYSEP+1)
+@@ -2011,8 +2031,8 @@ usb_dma_1 : usb_dma
+                     else '0';
+   dev1_dma_sent_nak <= dma_sent_NAK when sync_pie_dev_selected = C_NBDEV + 1
+                     else '0';
+-  dev1_dma_set_int <= dma_set_int when (dma_clear_skip = '1' and dma_skipdev_selected = 1) or 
+-                                       (sync_pie_dev_selected = C_NBDEV + 1)
++  dev1_dma_set_int <= dma_set_int when (dma_clear_skip = '1'   and dma_skipdev_selected = 1) or 
++                                       (dma_skip_ongoing = '0' and sync_pie_dev_selected = C_NBDEV + 1)
+                     else '0';
+   dev1_dma_physepnr <= dma_physepnr when (sync_pie_dev_selected = C_NBDEV+1) and
+                                          (dma_physepnr <= C_DEV1_NBPHYSEP+1)
+@@ -2087,33 +2107,32 @@ ahb_dma_slave_2 : ahb_dma_slave
+     ads_hready_in       => dev1_ahbs_dma_hreadyin
+   );
+ 
+-  dev0_dma_req <= ahb_dma_req
+-    when sync_pie_dev_selected = C_NBDEV
+-    else '0';
++  dev0_dma_req <= ahb_dma_req when (dma_skip_ongoing = '0' and sync_pie_dev_selected = C_NBDEV) or
++                                   (dma_skip_ongoing = '1' and dma_skipdev_selected  = 0)   
++                              else '0';
+ 
+-  dev1_dma_req <= ahb_dma_req
+-    when sync_pie_dev_selected = C_NBDEV + 1
+-    else '0';
++  dev1_dma_req <= ahb_dma_req when (dma_skip_ongoing = '0' and sync_pie_dev_selected = C_NBDEV+1) or
++                                   (dma_skip_ongoing = '1' and dma_skipdev_selected  = 1)
++                              else '0';
+ 
+-  ahb_dma_gnt <= dev0_dma_gnt
+-    when sync_pie_dev_selected = C_NBDEV
+-    else dev1_dma_gnt
+-    when sync_pie_dev_selected = C_NBDEV + 1
+-    else '0';
++  ahb_dma_gnt <= dev0_dma_gnt  when ((dma_skip_ongoing = '0' and sync_pie_dev_selected = C_NBDEV) or
++                                     (dma_skip_ongoing = '1' and dma_skipdev_selected  = 0)           ) else
++                 dev1_dma_gnt  when ((dma_skip_ongoing = '0' and sync_pie_dev_selected = C_NBDEV+1) or
++                                     (dma_skip_ongoing = '1' and dma_skipdev_selected  = 1)           ) else
++                 '0';
+ 
+-  ahb_dma_rdata <= dev0_dma_rdata
+-    when sync_pie_dev_selected = C_NBDEV
+-    else dev1_dma_rdata
+-    when sync_pie_dev_selected = C_NBDEV + 1
+-    else (others => '0');
++  ahb_dma_rdata <= dev0_dma_rdata when ((dma_skip_ongoing = '0' and sync_pie_dev_selected = C_NBDEV) or
++                                        (dma_skip_ongoing = '1' and dma_skipdev_selected  = 0)           ) else
++                   dev1_dma_rdata when ((dma_skip_ongoing = '0' and sync_pie_dev_selected = C_NBDEV+1) or
++                                        (dma_skip_ongoing = '1' and dma_skipdev_selected  = 1)           ) else
++                   (others => '0');
+ 
+   -- The ahb memory map should allow full addressing of the RAM (256KB if RAM_ADDRWITH = 15 and RAM_DATAWIDTH = 64). 
+   ahb_dma_addr_masked(AHB_ADDR_INDEX-1 downto 0) <= ahb_dma_addr(AHB_ADDR_INDEX-1 downto 0);
+   ahb_dma_addr_masked(31 downto AHB_ADDR_INDEX)  <= (others => '0');
+ 
+-  usb_dma_dword_selection_int <=
+-    usbram_word_enable_int when dma_dma_req = '1'
+-    else (others => '1');
++  usb_dma_dword_selection_int <= usbram_word_enable_int when dma_dma_req = '1'
++                                                        else (others => '1');
+ 
+   gen_dma_dword_sel_ram32 : if RAM_DATAWIDTH = 32 generate
+     usb_dma_dword_selection <=

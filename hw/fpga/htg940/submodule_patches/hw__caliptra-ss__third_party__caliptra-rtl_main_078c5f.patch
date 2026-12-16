@@ -1,0 +1,394 @@
+diff --git a/src/aes/rtl/aes_mix_single_column.sv b/src/aes/rtl/aes_mix_single_column.sv
+index 6b7cfd1..cfad8d0 100644
+--- a/src/aes/rtl/aes_mix_single_column.sv
++++ b/src/aes/rtl/aes_mix_single_column.sv
+@@ -26,45 +26,45 @@ module aes_mix_single_column (
+   logic [1:0][7:0] z_muxed;
+ 
+   // Drive x
+-  assign x[0] = data_i[0] ^ data_i[3];
+-  assign x[1] = data_i[3] ^ data_i[2];
+-  assign x[2] = data_i[2] ^ data_i[1];
+-  assign x[3] = data_i[1] ^ data_i[0];
++  assign x[0][7:0] = data_i[0][7:0] ^ data_i[3][7:0];
++  assign x[1][7:0] = data_i[3][7:0] ^ data_i[2][7:0];
++  assign x[2][7:0] = data_i[2][7:0] ^ data_i[1][7:0];
++  assign x[3][7:0] = data_i[1][7:0] ^ data_i[0][7:0];
+ 
+   // Mul2(x)
+   for (genvar i = 0; i < 4; i++) begin : gen_x_mul2
+-    assign x_mul2[i] = aes_mul2(x[i]);
++    assign x_mul2[i][7:0] = aes_mul2(x[i][7:0]);
+   end
+ 
+   // Drive y_pre_mul4
+-  assign y_pre_mul4[0] = data_i[3] ^ data_i[1];
+-  assign y_pre_mul4[1] = data_i[2] ^ data_i[0];
++  assign y_pre_mul4[0][7:0] = data_i[3][7:0] ^ data_i[1][7:0];
++  assign y_pre_mul4[1][7:0] = data_i[2][7:0] ^ data_i[0][7:0];
+ 
+   // Mul4(y_pre_mul4)
+   for (genvar i = 0; i < 2; i++) begin : gen_mul4
+-    assign y[i] = aes_mul4(y_pre_mul4[i]);
++    assign y[i][7:0] = aes_mul4(y_pre_mul4[i][7:0]);
+   end
+ 
+   // Drive y2_pre_mul2
+-  assign y2_pre_mul2 = y[0] ^ y[1];
++  assign y2_pre_mul2 = y[0][7:0] ^ y[1][7:0];
+ 
+   // Mul2(y)
+   assign y2 = aes_mul2(y2_pre_mul2);
+ 
+   // Drive z
+-  assign z[0] = y2 ^ y[0];
+-  assign z[1] = y2 ^ y[1];
++  assign z[0][7:0] = y2 ^ y[0][7:0];
++  assign z[1][7:0] = y2 ^ y[1][7:0];
+ 
+   // Mux z
+-  assign z_muxed[0] = (op_i == CIPH_FWD) ? 8'b0 :
+-                      (op_i == CIPH_INV) ? z[0] : 8'b0;
+-  assign z_muxed[1] = (op_i == CIPH_FWD) ? 8'b0 :
+-                      (op_i == CIPH_INV) ? z[1] : 8'b0;
++  assign z_muxed[0][7:0] = (op_i == CIPH_FWD) ? 8'b0 :
++                      (op_i == CIPH_INV) ? z[0][7:0] : 8'b0;
++  assign z_muxed[1][7:0] = (op_i == CIPH_FWD) ? 8'b0 :
++                      (op_i == CIPH_INV) ? z[1][7:0] : 8'b0;
+ 
+   // Drive outputs
+-  assign data_o[0] = data_i[1] ^ x_mul2[3] ^ x[1] ^ z_muxed[1];
+-  assign data_o[1] = data_i[0] ^ x_mul2[2] ^ x[1] ^ z_muxed[0];
+-  assign data_o[2] = data_i[3] ^ x_mul2[1] ^ x[3] ^ z_muxed[1];
+-  assign data_o[3] = data_i[2] ^ x_mul2[0] ^ x[3] ^ z_muxed[0];
++  assign data_o[0][7:0] = data_i[1][7:0] ^ x_mul2[3][7:0] ^ x[1][7:0] ^ z_muxed[1][7:0];
++  assign data_o[1][7:0] = data_i[0][7:0] ^ x_mul2[2][7:0] ^ x[1][7:0] ^ z_muxed[0][7:0];
++  assign data_o[2][7:0] = data_i[3][7:0] ^ x_mul2[1][7:0] ^ x[3][7:0] ^ z_muxed[1][7:0];
++  assign data_o[3][7:0] = data_i[2][7:0] ^ x_mul2[0][7:0] ^ x[3][7:0] ^ z_muxed[0][7:0];
+ 
+ endmodule
+
+diff --git a/tools/scripts/openocd/target/veer-el2-rst.cfg b/tools/scripts/openocd/target/veer-el2-rst.cfg
+deleted file mode 100644
+index c90f2426..00000000
+--- a/tools/scripts/openocd/target/veer-el2-rst.cfg
++++ /dev/null
+@@ -1,29 +0,0 @@
+-if { [info exists CHIPNAME] } {
+-   set  _CHIPNAME $CHIPNAME
+-} else {
+-   set  _CHIPNAME riscv
+-}
+-
+-jtag newtap $_CHIPNAME tap -irlen 5
+-set _TARGETNAME $_CHIPNAME.tap
+-target create $_TARGETNAME.0 riscv -chain-position $_TARGETNAME -rtos hwthread
+-
+-# Configure work area in on-chip SRAM
+-$_TARGETNAME.0 configure -work-area-phys 0x50001000 -work-area-size 0x1000 -work-area-backup 0
+-
+-# Mem access mode
+-riscv set_mem_access sysbus
+-
+-# The following commands disable target examination and set explicitly the
+-# core parameters read from CSRs. These required a modified version of
+-# OpenOCD from https://github.com/antmicro/openocd/tree/riscv-nohalt
+-riscv set_nohalt on
+-riscv set_xlen 32
+-riscv set_misa 0x40001104
+-
+-# Be verbose about GDB errors
+-gdb_report_data_abort enable
+-gdb_report_register_access_error enable
+-
+-# Always use hardware breakpoints.
+-gdb_breakpoint_override hard
+diff --git a/tools/scripts/openocd/target/veer-el2.cfg b/tools/scripts/openocd/target/veer-el2.cfg
+deleted file mode 100644
+index a8c092f2..00000000
+--- a/tools/scripts/openocd/target/veer-el2.cfg
++++ /dev/null
+@@ -1,22 +0,0 @@
+-if { [info exists CHIPNAME] } {
+-   set  _CHIPNAME $CHIPNAME
+-} else {
+-   set  _CHIPNAME riscv
+-}
+-
+-jtag newtap $_CHIPNAME tap -irlen 5
+-set _TARGETNAME $_CHIPNAME.tap
+-target create $_TARGETNAME.0 riscv -chain-position $_TARGETNAME -rtos hwthread
+-
+-# Configure work area in on-chip SRAM
+-$_TARGETNAME.0 configure -work-area-phys 0x50001000 -work-area-size 0x1000 -work-area-backup 0
+-
+-# Mem access mode
+-riscv set_mem_access abstract
+-
+-# Be verbose about GDB errors
+-gdb_report_data_abort enable
+-gdb_report_register_access_error enable
+-
+-# Always use hardware breakpoints.
+-gdb_breakpoint_override hard
+
+diff --git a/.github/workflow_metadata/pr_hash b/.github/workflow_metadata/pr_hash
+index e91a79c53..eddb614c2 100644
+--- a/.github/workflow_metadata/pr_hash
++++ b/.github/workflow_metadata/pr_hash
+@@ -1 +1 @@
+-9e53856d140ebe2744c806f1d7e1a4bb634bedb89fd17aa52313a3d4d3c6e763dcec9ab2c877468875d1161ab7ecc72a
+\ No newline at end of file
++4138b1212826eeccce1e134449c56a2a91c6c8ad4da7bd803b5123345d9c04c5e47957c4df743da30bebf46a27e5f83b
+\ No newline at end of file
+diff --git a/.github/workflow_metadata/pr_timestamp b/.github/workflow_metadata/pr_timestamp
+index 280f9fc8b..3080bbfc1 100644
+--- a/.github/workflow_metadata/pr_timestamp
++++ b/.github/workflow_metadata/pr_timestamp
+@@ -1 +1 @@
+-1797290326
+\ No newline at end of file
++1797307681
+\ No newline at end of file
+diff --git a/.github/workflows/doc-gen.yml b/.github/workflows/doc-gen.yml
+index 919bf553e..bb7713579 100644
+--- a/.github/workflows/doc-gen.yml
++++ b/.github/workflows/doc-gen.yml
+@@ -4,6 +4,12 @@ name: Register Documentation
+ 
+ on:
+   workflow_dispatch:
++    inputs:
++      build_ref:
++        description: 'Git ref to check out for the main docs build (defaults to "main")'
++        required: false
++        default: 'main'
++        type: string
+   workflow_call:
+     inputs:
+       build_ref:
+@@ -46,12 +52,13 @@ jobs:
+         run: |
+           export ADAMSBRIDGE_ROOT=./submodules/adams-bridge
+           echo Running script
+-          tools/scripts/reg_doc_gen.sh
++          bash -e tools/scripts/reg_doc_gen.sh
+ 
+       - name: Stage documents
+         run: |
+           mkdir -p /tmp/pages-docs/main
+           cp -R src/integration/docs/caliptra_reg_html /tmp/pages-docs/main/internal-regs
++          cp -R src/integration/docs/caliptra_reg_ss_html /tmp/pages-docs/main/internal-regs-ss
+           cp -R src/soc_ifc/docs/caliptra_top_reg_html /tmp/pages-docs/main/external-regs
+           find /tmp/pages-docs
+ 
+@@ -61,6 +68,17 @@ jobs:
+           name: pages_main
+           path: /tmp/pages-docs/main
+ 
++      - name: Stage coverage snapshots
++        run: |
++          mkdir -p /tmp/pages-docs/coverage
++          cp -R docs/coverage/. /tmp/pages-docs/coverage/
++
++      - name: Upload coverage artifacts
++        uses: actions/upload-artifact@v4
++        with:
++          name: pages_coverage
++          path: /tmp/pages-docs/coverage
++
+   build-1_1:
+     name: Build v1.1
+     if: github.repository == 'chipsalliance/caliptra-rtl'
+@@ -87,12 +105,12 @@ jobs:
+       - name: Generate docs for v1.1
+         run: |
+           echo Running script
+-          tools/scripts/reg_doc_gen.sh
++          bash -e tools/scripts/reg_doc_gen.sh
+ 
+       - name: Stage documents for v1.1
+         run: |
+           mkdir -p /tmp/pages-docs/v1_1
+-          tools/scripts/reg_doc_gen.sh
++          bash -e tools/scripts/reg_doc_gen.sh
+           cp -R src/integration/docs/caliptra_reg_html /tmp/pages-docs/v1_1/internal-regs
+           cp -R src/soc_ifc/docs/caliptra_top_reg_html /tmp/pages-docs/v1_1/external-regs
+           find /tmp/pages-docs
+@@ -131,7 +149,7 @@ jobs:
+         run: |
+           export ADAMSBRIDGE_ROOT=./submodules/adams-bridge
+           echo Running script
+-          tools/scripts/reg_doc_gen.sh
++          bash -e tools/scripts/reg_doc_gen.sh
+ 
+       - name: Stage documents for v2.0
+         run: |
+@@ -174,7 +192,7 @@ jobs:
+         run: |
+           export ADAMSBRIDGE_ROOT=./submodules/adams-bridge
+           echo Running script
+-          tools/scripts/reg_doc_gen.sh
++          bash -e tools/scripts/reg_doc_gen.sh
+ 
+       - name: Stage documents for v2.1
+         run: |
+@@ -189,9 +207,52 @@ jobs:
+           name: pages_v2_1
+           path: /tmp/pages-docs/v2_1
+ 
++  build-2_2:
++    name: Build v2.2
++    if: github.repository == 'chipsalliance/caliptra-rtl'
++
++    runs-on: ubuntu-22.04
++
++    steps:
++      - uses: actions/checkout@v3
++        with:
++          ref: "patch_v2.2"
++          submodules: 'true'
++
++      - name: Install peakrdl
++        run: |
++          python3 -m pip install \
++              systemrdl-compiler==1.27.3 \
++              peakrdl-systemrdl==0.3.0 \
++              peakrdl-regblock==0.21.0 \
++              peakrdl-uvm==2.3.0 \
++              peakrdl-ipxact==3.4.3 \
++              peakrdl-html==2.10.1 \
++              peakrdl-cheader==1.0.0 \
++              peakrdl==1.1.0
++
++      - name: Generate docs for v2.2
++        run: |
++          export ADAMSBRIDGE_ROOT=./submodules/adams-bridge
++          bash -e tools/scripts/reg_doc_gen.sh
++
++      - name: Stage documents for v2.2
++        run: |
++          mkdir -p /tmp/pages-docs/v2_2
++          cp -R src/integration/docs/caliptra_reg_html /tmp/pages-docs/v2_2/internal-regs
++          cp -R src/integration/docs/caliptra_reg_ss_html /tmp/pages-docs/v2_2/internal-regs-ss
++          cp -R src/soc_ifc/docs/caliptra_top_reg_html /tmp/pages-docs/v2_2/external-regs
++          find /tmp/pages-docs
++
++      - name: Upload artifacts for v2.2
++        uses: actions/upload-artifact@v4
++        with:
++          name: pages_v2_2
++          path: /tmp/pages-docs/v2_2
++
+   deploy:
+     name: Deploy
+-    needs: [build, build-1_1, build-2_0, build-2_1]
++    needs: [build, build-1_1, build-2_0, build-2_1, build-2_2]
+     if: github.event_name == 'push'
+ 
+     permissions:
+@@ -230,6 +291,18 @@ jobs:
+           name: pages_v2_1
+           path: /tmp/pages-docs/v2_1
+ 
++      - name: Download v2.2 artifacts
++        uses: actions/download-artifact@v4
++        with:
++          name: pages_v2_2
++          path: /tmp/pages-docs/v2_2
++
++      - name: Download coverage artifacts
++        uses: actions/download-artifact@v4
++        with:
++          name: pages_coverage
++          path: /tmp/pages-docs/coverage
++
+       - name: Checkout nightly-results-main for regression results
+         uses: actions/checkout@v4
+         with:
+diff --git a/README.md b/README.md
+index bd29a9772..766455a26 100644
+--- a/README.md
++++ b/README.md
+@@ -361,6 +361,9 @@ These three programs are designed to be run within the context of a UVM simulati
+   * [main internal registers](https://chipsalliance.github.io/caliptra-rtl/main/internal-regs)
+   * [main subsystem internal registers](https://chipsalliance.github.io/caliptra-rtl/main/internal-regs-ss)
+   * [main external registers](https://chipsalliance.github.io/caliptra-rtl/main/external-regs)
++  * [v2.2 internal registers](https://chipsalliance.github.io/caliptra-rtl/v2_2/internal-regs)
++  * [v2.2 subsystem internal registers](https://chipsalliance.github.io/caliptra-rtl/v2_2/internal-regs-ss)
++  * [v2.2 external registers](https://chipsalliance.github.io/caliptra-rtl/v2_2/external-regs)
+   * [v2.1 internal registers](https://chipsalliance.github.io/caliptra-rtl/v2_1/internal-regs)
+   * [v2.1 external registers](https://chipsalliance.github.io/caliptra-rtl/v2_1/external-regs)
+   * [v2.0 internal registers](https://chipsalliance.github.io/caliptra-rtl/v2_0/internal-regs)
+diff --git a/Release_Notes.md b/Release_Notes.md
+index 838b0603c..cda0db74b 100644
+--- a/Release_Notes.md
++++ b/Release_Notes.md
+@@ -24,12 +24,11 @@ _*Last Update: 2026/12/14*_
+ - Caliptra testplan: see [docs/Caliptra_Gen2p2_TestPlan.md](docs/Caliptra_Gen2p2_TestPlan.md)
+ - Coverage report: [Caliptra RTL 2.2.0](https://chipsalliance.github.io/caliptra-rtl/coverage/v2.2.0/)
+ - Validated in Caliptra subsystem mode
+-- Adams Bridge with ML-DSA 87, ML-KEM 1024, Trivium randomness for masked Keccak, area optimizations, and security hardening ([Release Notes](https://github.com/chipsalliance/adams-bridge/blob/1ca2215924fc28089fcf1295e295df4103d667ec/Release_Notes.md))
++- Adams Bridge v3.0.0 with ML-DSA 87, ML-KEM 1024 ([Release Notes](https://github.com/chipsalliance/adams-bridge/blob/v3.0.0/Release_Notes.md))
+ - ML-DSA PCR signing enforcement and ML-KEM Key Vault interface updates
+-- VeeR dual-core lockstep (DCLS) support in Passive and Subsystem modes, with enable sampled at reset deassertion
++- VeeR dual-core lockstep (DCLS) support, with enable sampled at reset deassertion
+ - Fault injection countermeasures for FSMs, debug controls, and ICCM region registers
+ - Key Vault key-length checks
+-- Key Vault boot flow monitoring and transition enforcement disabled pending re-architecture
+ - HMAC512 area optimization, multi-block interface updates, and command/Key Vault write-back busy handling
+ - CSR HMAC key lock
+ - ECC area optimization, zeroization, and Key Vault operand clearing
+@@ -45,10 +44,6 @@ _*Last Update: 2026/12/14*_
+ - CSRNG counter updates
+ - Mailbox and watchdog fixes
+ - Keccak round-constant and SampleInBall zeroization fixes
+-- AHB error-response tests and Key Vault/PCR Vault validation and coverage updates
+-- Expanded directed DOE provisioning, JTAG DMI/SBA/mailbox, SHA3, entropy-combiner, TRNG, CSR HMAC key-lock, and interrupt-register tests
+-- Tightened Key Vault, PCR Vault, SoC interface, and ML-DSA zeroization checks
+-- Validation ROM copying, register-access prediction, random SRAM DMA overlap, and logging fixes
+ 
+ ## Previous Releases ##
+ 
+diff --git a/docs/CaliptraIntegrationSpecification.md b/docs/CaliptraIntegrationSpecification.md
+index 70a2ccedc..62dcf79cf 100644
+--- a/docs/CaliptraIntegrationSpecification.md
++++ b/docs/CaliptraIntegrationSpecification.md
+@@ -1337,6 +1337,7 @@ As described in the Caliptra Hardware Specification, when operating in OCP LOCK
+ 
+ ## Integrator RTL modification requirements
+ 
++### Permitted RTL modifications
+ Several files contain code that may be specific to an integrator's implementation and should be overridden. This overridable code is either configuration parameters with integrator-specific values or modules that implement process-specific functionality. Code in these files should be modified or replaced by integrators using components from the cell library of their fabrication vendor. The following table describes recommended modifications for each file.
+ 
+ *Table 21: Caliptra integrator custom RTL file list*
+@@ -1351,6 +1352,9 @@ Several files contain code that may be specific to an integrator's implementatio
+ | [caliptra_prim_flop_2sync.sv](../src/caliptra_prim/rtl/caliptra_prim_flop_2sync.sv)    | Replace with a technology-specific sync cell.                            |
+ | [dmi_jtag_to_core_sync.v](../src/riscv_core/veer_el2/rtl/dmi/dmi_jtag_to_core_sync.v)  | Replace with a technology-specific sync cell. This synchronizer implements edge detection logic using a delayed flip flop on the output domain to produce a pulse output. Integrators must take care to ensure logical equivalence when replacing this logic with custom cells. |
+ 
++### Prohibited RTL modifications
++All other modifications to Caliptra RTL are prohibited. Caliptra RTL must be integrated with the code as-is. In case any filename collisions are encountered, integrators are advised to use a synthesis flow that permits standalone or out-of-context synthesis flows on Caliptra. Integrators must not modify Caliptra RTL filenames, module references, function names, or any other applicable code to resolve filename collisions.
++
+ ### Synchronizers and dual-core lockstep
+ 
+ The RISC-V core is instantiated in a dual-core lockstep (DCLS) configuration. A shadow core runs a fixed number of cycles behind the main core, and their outputs are compared. Both cores must therefore observe the same input history, shifted only by that fixed delay.
+diff --git a/src/csrng/rtl/csrng_reg_top.sv b/src/csrng/rtl/csrng_reg_top.sv
+index febef052e..977e4a603 100644
+--- a/src/csrng/rtl/csrng_reg_top.sv
++++ b/src/csrng/rtl/csrng_reg_top.sv
+@@ -2552,8 +2552,13 @@ module csrng_reg_top #(
+   assign unused_be = ^reg_be;
+ 
+   // Assertions for Register Interface
+-  `CALIPTRA_ASSERT_PULSE(wePulse, reg_we, clk_i, !rst_ni)
+-  `CALIPTRA_ASSERT_PULSE(rePulse, reg_re, clk_i, !rst_ni)
++  // The AHB adapter can accept a transfer on every cycle, so two back-to-back
++  // accesses give reg_we/reg_re high on two consecutive cycles. A plain pulse
++  // check ($rose |=> !sig) flags this legal case. Instead, make sure that each
++  // cycle with reg_we/reg_re high follows an accepted AHB address phase of the
++  // same direction. A stretched or spurious enable still fails.
++  `CALIPTRA_ASSERT(wePulse, reg_we |-> $past(hsel_i && htrans_i[1] && hready_i && hwrite_i), clk_i, !rst_ni)
++  `CALIPTRA_ASSERT(rePulse, reg_re |-> $past(hsel_i && htrans_i[1] && hready_i && !hwrite_i), clk_i, !rst_ni)
+ 
+   `CALIPTRA_ASSERT(reAfterRv, $rose(reg_re || reg_we) |=> hreadyout_o, clk_i, !rst_ni)
+ 
